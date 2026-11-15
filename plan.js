@@ -2,8 +2,8 @@
 // Plan to kolejka treningów w ustalonej kolejności. Daty nie są zapisane na sztywno:
 // liczymy je za każdym razem od ostatniego wykonanego treningu, więc opuszczony dzień
 // nigdy nie przepada — trening przechodzi na najbliższy możliwy dzień, a reszta planu za nim.
-import { isRun, fmtDur, fmtPace, fmtKm, vdot as vdotOf, timeForVdot, currentForm, weekStart } from './core.js?v=20261113d';
-import { zonesFor, zoneTimes, TYPES, intensitySplit, paceAtHr, easyHrMax, countReps, efficiency } from './analysis.js?v=20261113d';
+import { isRun, fmtDur, fmtPace, fmtKm, vdot as vdotOf, timeForVdot, currentForm, weekStart } from './core.js?v=20261115a';
+import { zonesFor, zoneTimes, TYPES, intensitySplit, paceAtHr, easyHrMax, countReps, efficiency } from './analysis.js?v=20261115a';
 
 const DAY = 864e5;
 export const DAY_NAMES = ['niedziela', 'poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'sobota'];
@@ -109,9 +109,10 @@ export function scoreSession(s, run, set) {
   // 1. intensywność
   if (!hasHr) add('int', 'Intensywność', 40, 0.75, 'wg tętna', 'brak tętna', 'Biegaj z pomiarem tętna — bez niego ocena intensywności jest tylko przybliżona.');
   else if (easyKinds.includes(k)) {
-    const tgt = k === 'strides' ? 0.75 : 0.85;
-    add('int', 'Intensywność', 40, (easyShare - 0.4) / (tgt - 0.4), `≥ ${pc(tgt)} czasu do ${z[1].hi} bpm`, `${pc(easyShare)} czasu`,
-      easyShare < tgt ? `Za mocno jak na spokojny bieg. Trzymaj tętno do ${z[1].hi} bpm — zwolnij albo przejdź chwilę marszem, zwłaszcza pod górę.` : null);
+    const tgt = k === 'strides' ? 0.7 : 0.8;
+    const effShare = easyShare + 0.25 * sh(3);   // strefa 3 (np. dryf pod koniec długiego) liczona częściowo
+    add('int', 'Intensywność', 40, (effShare - 0.3) / (tgt - 0.3), `≥ ${pc(tgt)} czasu do ${z[1].hi} bpm`, `${pc(easyShare)} czasu`,
+      effShare < tgt ? (easyShare >= 0.5 ? `Przeważnie spokojnie, ale tętno momentami wychodziło ponad ${z[1].hi} — wtedy zwolnij albo przejdź chwilę marszem.` : `Za mocno jak na spokojny bieg. Trzymaj tętno do ${z[1].hi} bpm — zwolnij albo przejdź chwilę marszem, zwłaszcza pod górę.`) : null);
   } else if (['quality', 'tempo', 'intervals', 'fartlek'].includes(k)) {
     const r = work ? hardMin / work : 1;
     add('int', 'Intensywność', 40, r < 0.8 ? r / 0.8 : r <= 1.6 ? 1 : 1 - (r - 1.6) * 0.8, `${work} min od ${z[3].lo} bpm`, `${Math.round(hardMin)} min`,
@@ -132,8 +133,8 @@ export function scoreSession(s, run, set) {
       best ? null : `Przebiegnij cały dystans ${label} — inaczej nie ma porównania z celem.`);
   } else {
     const r = mins / s.min;
-    add('vol', 'Czas', 30, r < 0.9 ? (r - 0.5) / 0.4 : r <= 1.25 ? 1 : Math.max(0.3, 1 - (r - 1.25) * 1.2), `${s.min} min`, `${Math.round(mins)} min`,
-      r < 0.9 ? `Zabrakło ok. ${Math.round(s.min - mins)} min do planu.` : r > 1.25 ? 'Wyraźnie dłużej niż w planie — więcej nie znaczy lepiej, plan rośnie stopniowo celowo.' : null);
+    add('vol', 'Czas', 30, r < 0.85 ? (r - 0.45) / 0.4 : r <= 1.5 ? 1 : Math.max(0.7, 1 - (r - 1.5) * 0.6), `${s.min} min`, `${Math.round(mins)} min`,
+      r < 0.85 ? `Zabrakło ok. ${Math.round(s.min - mins)} min do planu.` : r > 1.5 ? 'Dużo dłużej niż w planie. Jeśli trasa wychodzi dłuższa, nie skracaj jej — zwolnij albo wtrąć marsz, żeby zmęczenie nie rosło razem z dystansem.' : null);
   }
 
   // 3. struktura
@@ -167,9 +168,9 @@ export function scoreSession(s, run, set) {
         diff > 5 ? 'Start za szybki — pierwszy kilometr w tempie docelowym, przyspieszaj dopiero w drugiej połowie.' : null);
     } else if (eff || diff != null) {
       const dr = eff ? eff.drift : 0;
-      const sc = 1 - Math.max(0, (dr - 5) / 10) - Math.max(0, ((diff || 0) - 15) / 45);
-      add('str', 'Równość', 20, sc, 'dryf < 5%, równe tempo', `${eff ? 'dryf ' + Math.max(0, dr).toFixed(1).replace('.', ',') + '%' : ''}${eff && diff != null ? ', ' : ''}${diff != null ? (Math.abs(diff) < 8 ? 'tempo równe' : diff > 0 ? `2. połowa wolniej o ${Math.round(diff)} s` : `2. połowa szybciej o ${Math.round(-diff)} s`) : ''}`,
-        dr > 5 ? 'Tętno rosło pod koniec przy tym samym tempie — zacznij wolniej, przy dłuższych biegach pij.' : diff != null && diff > 15 ? 'Druga połowa wyraźnie wolniejsza — pierwsze kilometry spokojniej.' : null);
+      const sc = 1 - Math.max(0, (dr - 8) / 15) - Math.max(0, ((diff || 0) - 25) / 60);
+      add('str', 'Równość', 20, sc, 'dryf < 8%, równe tempo', `${eff ? 'dryf ' + Math.max(0, dr).toFixed(1).replace('.', ',') + '%' : ''}${eff && diff != null ? ', ' : ''}${diff != null ? (Math.abs(diff) < 8 ? 'tempo równe' : diff > 0 ? `2. połowa wolniej o ${Math.round(diff)} s` : `2. połowa szybciej o ${Math.round(-diff)} s`) : ''}`,
+        dr > 8 ? 'Tętno rosło pod koniec przy tym samym tempie — zacznij wolniej, przy dłuższych biegach pij.' : diff != null && diff > 25 ? 'Druga połowa wyraźnie wolniejsza — pierwsze kilometry spokojniej.' : null);
     }
   }
 
@@ -475,7 +476,7 @@ export function linkRun(plan, runId, target, runStart) {
 export function planProgress(plan, acts, set, now = Date.now()) {
   const sch = planSchedule(plan, acts, set, now);
   const closed = sch.sessions.filter(x => ['done', 'missed', 'skipped'].includes(x.status));
-  const scores = closed.map(x => x.status === 'done' ? (x.comp?.pct ?? 100) : 0);
+  const scores = closed.map(x => x.status === 'done' ? 60 + 0.4 * (x.comp?.pct ?? 100) : 0);   // zrobiony = min. 60%
   const exec = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
   const doneScores = closed.filter(x => x.status === 'done' && x.comp?.pct != null).map(x => x.comp.pct);
   const quality = doneScores.length ? Math.round(doneScores.reduce((a, b) => a + b, 0) / doneScores.length) : null;
@@ -538,8 +539,11 @@ export function sessionDebrief(ses, run, st, set, plan) {
   const P = Object.fromEntries(c.parts.map(p => [p.key, p]));
 
   // co wyszło
+  const rMin = run.timer / 60 / ses.min;
+  if (!['race', 'test'].includes(k) && rMin > 1.1 && rMin <= 1.5) good.push(`Pobiegłeś dłużej niż plan (${Math.round(run.timer / 60)} zamiast ${ses.min} min) — to w porządku. Przy dłuższej trasie pilnuj tylko, żeby tętno zostało w spokojnej strefie.`);
   for (const p of c.parts) if (p.score >= 0.9) good.push(p.key === 'str' && k === 'strides' ? `Przebieżki zrobiłeś dobrze: ${p.done.replace('×', 'zrywy po').replace('śr.', 'średnio')}.`
-    : p.key === 'vol' ? `Czas się zgadza: ${p.done} przy planie ${p.plan}.` : p.key === 'day' ? 'Trening w zaplanowanym dniu.' : p.key === 'int' ? `Intensywność zgodna z planem (${p.done}).` : `${p.label}: ${p.done}.`);
+    : p.key === 'vol' ? (run.timer / 60 / ses.min > 1.1 ? null : `Czas się zgadza: ${p.done} przy planie ${p.plan}.`) : p.key === 'day' ? 'Trening w zaplanowanym dniu.' : p.key === 'int' ? `Intensywność zgodna z planem (${p.done}).` : `${p.label}: ${p.done}.`);
+  for (let i = good.length - 1; i >= 0; i--) if (!good[i]) good.splice(i, 1);
 
   // 1. intensywność — z przebiegu w czasie
   const pi = P.int;
@@ -573,7 +577,7 @@ export function sessionDebrief(ses, run, st, set, plan) {
       if (cross != null) b.push(`Od ${km(D[cross])} km (${Math.round(T[cross] / 60)}. minuta) tętno trzymało się powyżej ${Z2} — tu trzeba było zwolnić.${factors.length ? ` Swoje dołożyły: ${factors.join(', ')}.` : ''}`);
       if (parts3[2].pace && parts3[0].pace && parts3[0].pace - parts3[2].pace > 20) b.push(`Końcówka szybsza o ${Math.round(parts3[0].pace - parts3[2].pace)} s/km niż początek — przy spokojnym biegu nie przyspieszaj na koniec.`);
     }
-    issues.push({ title: `Za mocno (${Math.round(pi.score * pi.share)}/${pi.share})`, bullets: b });
+    issues.push({ title: `${pi.score >= 0.6 ? 'Momentami za mocno' : 'Za mocno'} (${Math.round(pi.score * pi.share)}/${pi.share})`, bullets: b });
   } else if (pi && pi.score < 0.9) issues.push({ title: `${pi.label} (${Math.round(pi.score * pi.share)}/${pi.share})`, bullets: [`Plan: ${pi.plan}, zrobione: ${pi.done}.`, pi.tip].filter(Boolean) });
 
   // 2. czas

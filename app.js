@@ -1,8 +1,8 @@
 // Przebieg — interfejs, synchronizacja z Dyskiem Google, import, widoki.
-const APP_VER = '20261113d';
-import * as C from './core.js?v=20261113d';
-import * as A from './analysis.js?v=20261113d';
-import * as P from './plan.js?v=20261113d';
+const APP_VER = '20261115a';
+import * as C from './core.js?v=20261115a';
+import * as A from './analysis.js?v=20261115a';
+import * as P from './plan.js?v=20261115a';
 
 // ══ KONFIGURACJA ════════════════════════════════════════════════════════════
 // Ten sam klient OAuth co FotoPlaner (autoryzowany adres: zadupiezeusa.github.io).
@@ -328,7 +328,7 @@ async function sync({ quiet = true } = {}) {
 
 // ══ IMPORT ══════════════════════════════════════════════════════════════════
 let vendor;
-const getVendor = async () => vendor ||= await import('./vendor.js?v=20261113d');
+const getVendor = async () => vendor ||= await import('./vendor.js?v=20261115a');
 async function expandFiles(fileList) {
   const V = await getVendor();
   const out = [];
