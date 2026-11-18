@@ -2,8 +2,8 @@
 // Plan to kolejka treningów w ustalonej kolejności. Daty nie są zapisane na sztywno:
 // liczymy je za każdym razem od ostatniego wykonanego treningu, więc opuszczony dzień
 // nigdy nie przepada — trening przechodzi na najbliższy możliwy dzień, a reszta planu za nim.
-import { isRun, fmtDur, fmtPace, fmtKm, vdot as vdotOf, timeForVdot, currentForm, weekStart } from './core.js?v=20261115a';
-import { zonesFor, zoneTimes, TYPES, intensitySplit, paceAtHr, easyHrMax, countReps, efficiency } from './analysis.js?v=20261115a';
+import { isRun, fmtDur, fmtPace, fmtKm, vdot as vdotOf, timeForVdot, currentForm, weekStart } from './core.js?v=20261118a';
+import { zonesFor, zoneTimes, TYPES, intensitySplit, paceAtHr, easyHrMax, countReps, efficiency } from './analysis.js?v=20261118a';
 
 const DAY = 864e5;
 export const DAY_NAMES = ['niedziela', 'poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'sobota'];
@@ -497,20 +497,32 @@ export function planProgress(plan, acts, set, now = Date.now()) {
   } : null;
   // tempo przy tym samym (łatwym) tętnie: 4 tyg. przed planem vs ostatnie 4 tyg.
   const ref = easyHrMax(set);
-  const pBefore = paceAtHr(acts, ref, start - 28 * DAY, start), pNow = weeksIn >= 1 ? paceAtHr(acts, ref, now - 28 * DAY, now + 1) : null;
+  let pBefore = paceAtHr(acts, ref, start - 28 * DAY, start), pNow = weeksIn >= 1 ? paceAtHr(acts, ref, now - 28 * DAY, now + 1) : null;
+  if (pBefore && pNow && pBefore.easyOnly !== pNow.easyOnly) {   // oba okna liczone tak samo (inaczej porównanie jest krzywe)
+    pBefore = paceAtHr(acts, ref, start - 28 * DAY, start, 'all'); pNow = paceAtHr(acts, ref, now - 28 * DAY, now + 1, 'all');
+  }
   const pace = pBefore && pNow ? { ref, before: pBefore.pace, now: pNow.pace, diff: pNow.pace - pBefore.pace } : null;
+  // szacowana forma między sprawdzianami: VDOT ze startu planu przesunięty o zmianę tempa przy tym samym tętnie
+  // (koszt tlenowy biegu wg Danielsa: VO2 = −4,6 + 0,182258·v + 0,000104·v², v w m/min)
+  let est = null;
+  if (pace && vdStart && weeksIn >= 2 && pBefore.n >= 30 && pNow.n >= 30) {
+    const vo2 = p => { const v = 60000 / p; return -4.6 + 0.182258 * v + 0.000104 * v * v; };
+    const cap = 0.3 * weeksIn;   // realnie ok. 1 pkt VDOT na miesiąc — więcej to raczej pogoda/teren niż forma
+    const vd = Math.max(vdStart - cap, Math.min(vdStart + cap, vdStart * vo2(pace.now) / vo2(pace.before)));
+    est = { vdot: vd, pred: timeForVdot(Math.max(vd, vdNow || 0), dist), distLabel: { 5000: '5 km', 10000: '10 km', 21097.5: 'półmaraton' }[dist] };
+  }
   // ocena skuteczności
   let note;
   if (weeksIn < 2) note = 'Na ocenę skuteczności planu za wcześnie — pierwsze efekty widać po 3–4 tygodniach.';
   else {
-    const better = (pace && pace.diff <= -3) || (form && form.vdNow - form.vdStart >= 0.3);
+    const better = (pace && pace.diff <= -3) || (form && form.vdNow - form.vdStart >= 0.3) || (est && est.vdot - vdStart >= 0.3);
     const worse = (pace && pace.diff >= 5) && !(form && form.vdNow > form.vdStart);
     if (better) note = `Plan działa: ${pace && pace.diff <= -3 ? `przy tętnie ${ref} biegasz o ${Math.round(-pace.diff)} s/km szybciej niż przed planem` : `forma wzrosła z ${form.vdStart.toFixed(1).replace('.', ',')} do ${form.vdNow.toFixed(1).replace('.', ',')}`}.`;
     else if (worse) note = 'Tempo przy tym samym tętnie spadło — możliwe zmęczenie. Sprawdź sen i czy łatwe biegi są naprawdę łatwe.';
     else if (weeksIn >= 4) note = `Forma stoi w miejscu od ${Math.floor(weeksIn)} tygodni${exec != null && exec < 75 ? ` — realizacja planu ${exec}% to za mało, żeby zobaczyć postęp` : ' — trzymaj łatwe biegi naprawdę spokojnie, efekt często przychodzi skokowo'}.`;
     else note = 'Forma na razie bez zmian — to normalne na tym etapie planu.';
   }
-  return { sch, exec, quality, missed, closed: closed.length, done: sch.done, total: sch.total, weeksIn, form, pace, note };
+  return { sch, exec, quality, missed, closed: closed.length, done: sch.done, total: sch.total, weeksIn, form, pace, est, note };
 }
 
 // ── OMÓWIENIE TRENINGU Z PLANU ─────────────────────────────────────────────

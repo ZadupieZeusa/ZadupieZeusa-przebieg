@@ -1,8 +1,8 @@
 // Przebieg — interfejs, synchronizacja z Dyskiem Google, import, widoki.
-const APP_VER = '20261115a';
-import * as C from './core.js?v=20261115a';
-import * as A from './analysis.js?v=20261115a';
-import * as P from './plan.js?v=20261115a';
+const APP_VER = '20261118a';
+import * as C from './core.js?v=20261118a';
+import * as A from './analysis.js?v=20261118a';
+import * as P from './plan.js?v=20261118a';
 
 // ══ KONFIGURACJA ════════════════════════════════════════════════════════════
 // Ten sam klient OAuth co FotoPlaner (autoryzowany adres: zadupiezeusa.github.io).
@@ -328,7 +328,7 @@ async function sync({ quiet = true } = {}) {
 
 // ══ IMPORT ══════════════════════════════════════════════════════════════════
 let vendor;
-const getVendor = async () => vendor ||= await import('./vendor.js?v=20261115a');
+const getVendor = async () => vendor ||= await import('./vendor.js?v=20261118a');
 async function expandFiles(fileList) {
   const V = await getVendor();
   const out = [];
@@ -756,6 +756,7 @@ async function openDetail(id) {
   }
 }
 function renderReport() {
+  syncPlanTypes();
   const a = cur, slot = $('#report-slot'); if (!a || !slot) return;
   ensureTypes();
   const s = S();
@@ -817,7 +818,8 @@ function planCardHtml(a, s) {
     if (f.goal) html += `<div class="muted small">cel ${C.fmtDur(f.goal)} · forma ${c1(f.vdStart)} → ${c1(f.vdNow)}${f.progress != null ? ` · ${Math.round(f.progress * 100)}% drogi do celu` : ''}</div>${f.progress != null ? `<div class="progress gold"><i style="width:${Math.round(f.progress * 100)}%"></i></div>` : ''}`;
     else html += `<div class="muted small">forma (VDOT) ${c1(f.vdStart)} → ${c1(f.vdNow)}</div>`;
   }
-  if (pr.pace) html += `<div class="pc-row" style="margin-top:10px"><span>Tempo przy tętnie ${pr.pace.ref}</span><b>${C.fmtPace(pr.pace.before)} → ${C.fmtPace(pr.pace.now)}/km</b></div>`;
+  if (pr.pace) html += `<div class="pc-row" style="margin-top:10px"><span>Tempo przy tętnie ${pr.pace.ref}</span><b>${C.fmtPace(pr.pace.before)} → ${C.fmtPace(pr.pace.now)}/km</b></div><div class="muted small">ze spokojnych biegów, z poprawką na temperaturę</div>`;
+  if (pr.est && pr.form) html += `<div class="pc-row" style="margin-top:10px"><span>Szacowana forma</span><b>${c1(pr.form.vdStart)} → ${c1(pr.est.vdot)}</b></div><div class="muted small">z tempa przy tym samym tętnie · ${esc(pr.est.distLabel || '5 km')} ok. ${C.fmtDur(pr.est.pred)}. Prognozę potwierdzi sprawdzian albo mocny bieg.</div>`;
   html += `<p class="pc-note">${esc(pr.note)}</p></div></div>`;
   return html;
 }
@@ -1800,8 +1802,18 @@ function setView(v) {
   renderView(); $('#main').scrollTop = 0;
 }
 function renderView() {
+  syncPlanTypes();
   if (view !== 'progress' && view !== 'body') killCharts();
   if (view === 'home') renderHome(); else if (view === 'plan') renderPlan(); else if (view === 'list') renderList(); else if (view === 'progress') renderProgress(); else renderBody();
+}
+// typy biegów wg planu — porównania i „tempo przy tętnie” liczą bieg tym, czym miał być
+function syncPlanTypes() {
+  try {
+    if (!activePlan()) { A.setPlanTypes(null); return; }
+    const m = new Map();
+    for (const x of P.planSchedule(db.plan, acts(), S()).sessions) if (x.runId && A.KIND_TYPE[x.kind]) m.set(x.runId, A.KIND_TYPE[x.kind]);
+    A.setPlanTypes(m);
+  } catch (e) { console.error('[Przebieg] typy z planu:', e); }
 }
 function renderAll() { renderView(); if (cur && $('#detail').classList.contains('open')) renderReport(); }
 

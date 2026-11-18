@@ -1,6 +1,6 @@
 // Przebieg — analizator: strefy, obciążenie, raporty treningów i kondycji, skład ciała.
 // Czyste funkcje bez DOM. Teksty po polsku, liczone wyłącznie z danych użytkownika.
-import { isRun, fmtPace, fmtDur, fmtKm, vdot, BEST_DISTANCES, newRecordsFor, currentForm, weekStart } from './core.js?v=20261115a';
+import { isRun, fmtPace, fmtDur, fmtKm, vdot, BEST_DISTANCES, newRecordsFor, currentForm, weekStart } from './core.js?v=20261118a';
 
 export const DEFAULT_SETTINGS = { lthr: 164, thrPace: 416, restHr: 60, maxHr: 187, height: null };
 const DAY = 864e5;
@@ -94,12 +94,22 @@ export function efficiency(a) {
   return { ef: ef(m), drift: (e1 - e2) / e1 * 100 };
 }
 // tempo przy zadanym tętnie: regresja prędkość~tętno z minut wszystkich biegów w oknie
-export function paceAtHr(acts, refHr, from, to) {
-  const pts = [];
-  for (const a of acts) {
-    if (!isRun(a) || a.start < from || a.start >= to) continue;
-    for (const m of steadyMins(a)) if (Math.abs(m[0] - refHr) <= 15) pts.push([m[0], m[1] / 100]);
-  }
+// Tętno sprowadzone do ok. 15°C: w cieple rośnie ok. 0,6 bpm na każdy °C powyżej 15, w mrozie ok. 0,2 bpm na °C poniżej 0.
+export function hrTempAdj(t) { return t == null ? 0 : t > 15 ? 0.6 * (t - 15) : t < 0 ? 0.2 * -t : 0; }
+// tempo przy zadanym tętnie: regresja prędkość~tętno z minut SPOKOJNYCH biegów w oknie (gdy za mało danych — ze wszystkich)
+export function paceAtHr(acts, refHr, from, to, mode = 'auto') {   // mode: auto | easy | all
+  const collect = onlyEasy => {
+    const pts = [];
+    for (const a of acts) {
+      if (!isRun(a) || a.start < from || a.start >= to) continue;
+      if (onlyEasy && !EASY_TYPES.has(effType(a))) continue;
+      const adj = hrTempAdj(a.weather?.t);
+      for (const m of steadyMins(a)) { const h = m[0] - adj; if (Math.abs(h - refHr) <= 15) pts.push([h, m[1] / 100]); }
+    }
+    return pts;
+  };
+  let easyOnly = mode !== 'all', pts = easyOnly ? collect(true) : [];
+  if (pts.length < 12 && mode !== 'easy') { pts = collect(false); easyOnly = false; }
   if (pts.length < 12) return null;
   const mx = mean(pts.map(p => p[0])), my = mean(pts.map(p => p[1]));
   let sxy = 0, sxx = 0;
@@ -107,7 +117,7 @@ export function paceAtHr(acts, refHr, from, to) {
   let b = sxx > 0 ? sxy / sxx : 0;
   b = Math.max(0, Math.min(b, 0.05));   // fizjologicznie: szybciej = wyższe tętno
   const v = my + b * (refHr - mx);
-  return v > 0.5 ? { pace: 1000 / v, n: pts.length } : null;
+  return v > 0.5 ? { pace: 1000 / v, n: pts.length, easyOnly } : null;
 }
 
 // ── KLASYFIKACJA TRENINGU ──────────────────────────────────────────────────
@@ -168,18 +178,28 @@ const TYPE_TEXT = {
   race: 'Bieg na granicy możliwości, jak zawody albo test. Świetny sprawdzian, ale wymaga 2–3 dni lżejszego biegania.',
   other: 'Aktywność inna niż bieg. Liczy się do obciążenia, ale nie do rekordów.',
 };
+// ── TYP Z PLANU ── bieg przypisany do treningu z planu porównujemy z tym, czym MIAŁ być
+export const KIND_TYPE = { easy: 'easy', long: 'long', strides: 'easy', tempo: 'threshold', quality: 'threshold', intervals: 'intervals', fartlek: 'intervals', progression: 'tempo', race: 'race', test: 'race' };
+let planTypes = null;                       // Map runId → typ wg planu (ustawia aplikacja)
+export const setPlanTypes = m => { planTypes = m; };
+export const plannedType = a => planTypes?.get(a.id) || null;
+export const effType = a => plannedType(a) || a._type;
+const EASY_TYPES = new Set(['recovery', 'easy', 'long']);
 function similarRuns(a, acts, type) {
   return acts.filter(x => isRun(x) && x.id !== a.id && x.start < a.start && x.start > a.start - 90 * DAY
-    && Math.abs(x.distance - a.distance) <= a.distance * 0.3 && x._type === type);
+    && Math.abs(x.distance - a.distance) <= a.distance * 0.3 && effType(x) === type);
 }
 export function workoutReport(a, acts, s, opts = {}) {
-  const type = a._type || classify(a, acts, s);
-  const T = TYPES[type];
+  const detected = a._type || classify(a, acts, s);
+  const planned = plannedType(a);
+  const type = planned || detected;          // porównania i oczekiwania wg planu
+  const T = TYPES[detected];
   const zs = zonesFor(s.lthr);
   const zt = zoneTimes(a, s.lthr);
   const paras = [], facts = [];
   const load = trainingLoad(a, s);
-  paras.push(TYPE_TEXT[type]);
+  const mismatch = planned && TYPES[planned].tone !== TYPES[detected].tone;
+  paras.push(mismatch ? `Według planu: ${TYPES[planned].label.toLowerCase()}. Po tętnie wyszedł: ${T.label.toLowerCase()}. ${TYPE_TEXT[detected]}` : TYPE_TEXT[detected]);
 
   // intensywność
   if (zt) {
@@ -265,7 +285,8 @@ export function workoutReport(a, acts, s, opts = {}) {
     if (zt) {
       const tot = zt.reduce((x, y) => x + y, 0) || 1;
       const easy = (zt[0] + zt[1] + zt[2]) / tot, hardM = Math.round((zt[4] + zt[5]) / 60);
-      if (T.tone === 'easy') ov.push(easy >= 0.8 ? `Naprawdę spokojnie — ${pct(easy)} czasu w strefach łatwych, tak buduje się wytrzymałość.` : easy >= 0.6 ? `Przeważnie spokojnie (${pct(easy)} czasu łatwo), ale tętno momentami uciekało powyżej ${zs[1].hi}.` : `Jak na spokojny bieg za mocno — tylko ${pct(easy)} czasu łatwo. Taki bieg męczy, a buduje mniej, niż mógłby.`);
+      if (mismatch && TYPES[planned].tone === 'easy') ov.push(`Miał być spokojny bieg, a wyszedł ${T.label.toLowerCase()} — tylko ${pct(easy)} czasu w strefach łatwych.`);
+      else if (TYPES[type].tone === 'easy') ov.push(easy >= 0.8 ? `Naprawdę spokojnie — ${pct(easy)} czasu w strefach łatwych, tak buduje się wytrzymałość.` : easy >= 0.6 ? `Przeważnie spokojnie (${pct(easy)} czasu łatwo), ale tętno momentami uciekało powyżej ${zs[1].hi}.` : `Jak na spokojny bieg za mocno — tylko ${pct(easy)} czasu łatwo. Taki bieg męczy, a buduje mniej, niż mógłby.`);
       else ov.push(hardM >= 5 ? `${hardM} min na progu i wyżej — solidny bodziec dla progu mleczanowego.` : `Mocniejszy bieg, ale głównie w strefie pośredniej (${zs[2].lo}–${zs[2].hi}) — ani spokój, ani akcent.`);
     }
     if (sim.length >= 2 && a.pace) {
@@ -499,7 +520,7 @@ export function annotateTypes(acts, s) {
 }
 
 // ══ WERSJA 3 ════════════════════════════════════════════════════════════════
-import { isStrength, haversine, recordProgression, weekStreak } from './core.js?v=20261115a';
+import { isStrength, haversine, recordProgression, weekStreak } from './core.js?v=20261118a';
 
 // ── AUTOMATYCZNY PRÓG ──────────────────────────────────────────────────────
 // Najmocniejsze równe 20 minut biegu (bez rozgrzewki, bez postojów): średnie tętno ≈ próg
