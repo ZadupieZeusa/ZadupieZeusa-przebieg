@@ -1,8 +1,8 @@
 // Przebieg — interfejs, synchronizacja z Dyskiem Google, import, widoki.
-const APP_VER = '20261122a';
-import * as C from './core.js?v=20261122a';
-import * as A from './analysis.js?v=20261122a';
-import * as P from './plan.js?v=20261122a';
+const APP_VER = '20261122b';
+import * as C from './core.js?v=20261122b';
+import * as A from './analysis.js?v=20261122b';
+import * as P from './plan.js?v=20261122b';
 
 // ══ KONFIGURACJA ════════════════════════════════════════════════════════════
 // Ten sam klient OAuth co FotoPlaner (autoryzowany adres: zadupiezeusa.github.io).
@@ -330,7 +330,7 @@ async function sync({ quiet = true } = {}) {
 
 // ══ IMPORT ══════════════════════════════════════════════════════════════════
 let vendor;
-const getVendor = async () => vendor ||= await import('./vendor.js?v=20261122a');
+const getVendor = async () => vendor ||= await import('./vendor.js?v=20261122b');
 async function expandFiles(fileList) {
   const V = await getVendor();
   const out = [];
@@ -463,7 +463,7 @@ async function getStreams(a) {
   if ((a.engine || 0) < C.ENGINE_VERSION) { rebuildFrom(a, built.summary); a.updated = Date.now(); changed(); }
   return scaleStreams(a, s);
 }
-const keepFields = a => ({ id: a.id, fileId: a.fileId, fileName: a.fileName, title: a.title, note: a.note, weather: a.weather, shoe: a.shoe, kind: a.kind, surface: a.surface, tmDist: a.tmDist, tmIncline: a.tmIncline });
+const keepFields = a => ({ id: a.id, fileId: a.fileId, fileName: a.fileName, title: a.title, note: a.note, weather: a.weather, shoe: a.shoe, kind: a.kind, surface: a.surface, tmDist: a.tmDist, tmIncline: a.tmIncline, tmOk: a.tmOk });
 // nowe podsumowanie z pliku + ponowna korekta dystansu z bieżni
 function rebuildFrom(a, summary, extra = {}) { const k = keepFields(a); delete a.raw; delete a.tmFactor; Object.assign(a, summary, k, extra); C.applyTreadmill(a); }
 async function recomputeAll() {
@@ -752,6 +752,7 @@ async function openDetail(id) {
     if (a.surface === 'outdoor') { a.tmDist = null; a.tmIncline = null; C.applyTreadmill(a); }
     a.updated = Date.now(); typesDirty = true; changed(); openDetail(a.id); renderView();
   });
+  $('#tm-ok')?.addEventListener('click', () => { a.surface = 'treadmill'; a.tmOk = true; a.updated = Date.now(); typesDirty = true; changed(); toast('✓ Dystans potwierdzony — bieg liczy się do rekordów i formy'); openDetail(a.id); renderView(); });
   $('#tm-save')?.addEventListener('click', () => {
     const km = parseFloat(($('#tm-km').value || '').replace(',', '.')), inc = parseFloat(($('#tm-inc').value || '').replace(',', '.'));
     a.surface = 'treadmill';
@@ -1831,10 +1832,10 @@ function treadmillHtml(a) {
   const speed = a.pace ? C.kmh(a.pace) : '–';
   return `<div class="sec">Bieżnia</div><div class="card pad tm-card">
     <div class="tm-top"><div><div class="muted small">średnia prędkość</div><b class="num">${speed} <small>km/h</small></b></div>${a.tmIncline != null ? `<div><div class="muted small">nachylenie</div><b class="num">${String(a.tmIncline).replace('.', ',')} <small>%</small></b></div>` : ''}<div><div class="muted small">dystans z zegarka</div><b class="num">${C.fmtKm(raw)} <small>km</small></b></div></div>
-    <p class="small" style="margin:10px 0 0;line-height:1.5">${a.tmDist ? `Dystans poprawiony według bieżni (${C.fmtKm(a.tmDist)} km, zegarek liczył ${C.fmtKm(raw)} km). Tempo, międzyczasy i najlepsze odcinki są przeliczone — bieg liczy się do rekordów i formy.` : 'Na bieżni zegarek liczy dystans z ruchu ręki i często się myli. Wpisz dystans z wyświetlacza bieżni — dopiero wtedy bieg liczy się do rekordów, formy i tempa przy tętnie. Plan i strefy tętna działają normalnie.'}</p>
+    <p class="small" style="margin:10px 0 0;line-height:1.5">${!a.tmDist && (a.tmWatch || a.tmOk) ? `Dystans ${C.fmtKm(a.distance)} km jest już poprawiony${a.tmWatch ? ' na zegarku (po biegu podałeś dystans z bieżni)' : ' — tak zaznaczyłeś'}. Bieg liczy się do rekordów i formy. Wpisz poniżej inny tylko wtedy, gdy się nie zgadza.` : a.tmDist ? `Dystans poprawiony według bieżni (${C.fmtKm(a.tmDist)} km, zegarek liczył ${C.fmtKm(raw)} km). Tempo, międzyczasy i najlepsze odcinki są przeliczone — bieg liczy się do rekordów i formy.` : 'Na bieżni zegarek liczy dystans z ruchu ręki i często się myli. Wpisz dystans z wyświetlacza bieżni — dopiero wtedy bieg liczy się do rekordów, formy i tempa przy tętnie. Plan i strefy tętna działają normalnie.'}</p>
     <div class="form"><label>Dystans z bieżni (km)<input id="tm-km" type="text" inputmode="decimal" placeholder="np. 5,20" value="${a.tmDist ? (a.tmDist / 1000).toFixed(2).replace('.', ',') : ''}"></label>
     <label>Nachylenie (%)<input id="tm-inc" type="text" inputmode="decimal" placeholder="np. 1" value="${a.tmIncline ?? ''}"></label></div>
-    <button class="btn" id="tm-save" style="margin-top:10px">Zapisz</button></div>`;
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn" id="tm-save">Zapisz</button>${!a.tmDist && !a.tmWatch && !a.tmOk ? '<button class="btn" id="tm-ok">Dystans jest już poprawny</button>' : ''}</div></div>`;
 }
 
 // ── KALKULATOR TEMPA I PRĘDKOŚCI ──

@@ -1,7 +1,7 @@
 // Przebieg — rdzeń: odczyt FIT i wszystkie obliczenia biegowe.
 // Bez DOM i bez sieci, żeby dało się to testować i przeliczać w dowolnym miejscu.
 
-export const ENGINE_VERSION = 4; // podbij, gdy zmienia się sposób liczenia → aplikacja zaproponuje przeliczenie
+export const ENGINE_VERSION = 5; // podbij, gdy zmienia się sposób liczenia → aplikacja zaproponuje przeliczenie
 
 // Dystanse, dla których szukamy najlepszych odcinków (w metrach)
 export const BEST_DISTANCES = [
@@ -28,7 +28,7 @@ export function isTreadmill(a) {
   return (a.sport === 'running' || RUN_SPORTS.has(a.sport)) && (/treadmill|indoor/i.test(a.subSport || '') || !a.startPos);
 }
 // bieg z bieżni liczy się do rekordów i formy tylko z dystansem wpisanym z bieżni (zegarek na bieżni myli dystans)
-export const recordOk = a => !isTreadmill(a) || !!a.tmDist;
+export const recordOk = a => !isTreadmill(a) || !!a.tmDist || !!a.tmWatch || !!a.tmOk;
 export const kmh = sPerKm => sPerKm ? (3600 / sPerKm).toFixed(1).replace('.', ',') : '–';
 // korekta dystansu z wyświetlacza bieżni: przeskalowanie dystansu, tempa, międzyczasów, minut i najlepszych odcinków
 export function applyTreadmill(a) {
@@ -290,8 +290,16 @@ export function buildActivity(parsed, extra = {}) {
   const P = parsed.points;
   const n = P.ts.length;
   const tt = timerClock(P.ts, parsed.pauses);
-  const d = fillDistance(P);
-  const total = d[n - 1];
+  let d = fillDistance(P);
+  let total = d[n - 1];
+  // Bieżnia: po korekcie odległości na zegarku podsumowanie (sesja) ma dystans poprawiony, a punkty co sekundę — dalej ten z ruchu ręki.
+  // Wtedy skalujemy punkty do dystansu sesji, żeby tempo, międzyczasy i najlepsze odcinki się zgadzały.
+  const S0 = parsed.session || {};
+  const indoor = RUN_SPORTS.has(parsed.sport) && (/treadmill|indoor/i.test(parsed.subSport || '') || !P.lat.some(v => v != null));
+  let tmWatch = false;
+  if (indoor && S0.distance > 0 && total > 0 && Math.abs(S0.distance / total - 1) > 0.01) {
+    const f = S0.distance / total; d = d.map(x => x * f); total = S0.distance; tmWatch = true;
+  }
 
   // wygładzona wysokość (średnia krocząca 5 pkt)
   const ele = P.ele.map((_, i) => {
@@ -364,6 +372,7 @@ export function buildActivity(parsed, extra = {}) {
     start: parsed.start,
     sport: parsed.sport,
     subSport: parsed.subSport,
+    ...(tmWatch ? { tmWatch: true } : {}),
     device: parsed.device || null,
     distance: Math.round(distance),
     timer: Math.round(timer),

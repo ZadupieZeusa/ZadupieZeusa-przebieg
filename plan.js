@@ -2,8 +2,8 @@
 // Plan to kolejka treningów w ustalonej kolejności. Daty nie są zapisane na sztywno:
 // liczymy je za każdym razem od ostatniego wykonanego treningu, więc opuszczony dzień
 // nigdy nie przepada — trening przechodzi na najbliższy możliwy dzień, a reszta planu za nim.
-import { isRun, fmtDur, fmtPace, fmtKm, vdot as vdotOf, timeForVdot, currentForm, weekStart, kmh } from './core.js?v=20261122a';
-import { zonesFor, zoneTimes, TYPES, intensitySplit, paceAtHr, easyHrMax, countReps, efficiency } from './analysis.js?v=20261122a';
+import { isRun, fmtDur, fmtPace, fmtKm, vdot as vdotOf, timeForVdot, currentForm, weekStart, kmh } from './core.js?v=20261122b';
+import { zonesFor, zoneTimes, TYPES, intensitySplit, paceAtHr, easyHrMax, countReps, efficiency } from './analysis.js?v=20261122b';
 
 const DAY = 864e5;
 export const DAY_NAMES = ['niedziela', 'poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'sobota'];
@@ -162,15 +162,16 @@ export function scoreSession(s, run, set) {
     const eff = efficiency(run);
     const sp = (run.splits || []).filter(x => x.dist >= 900);
     let diff = null;
-    if (sp.length >= 3) { const h = Math.floor(sp.length / 2); diff = sp.slice(-h).reduce((a, x) => a + x.pace, 0) / h - sp.slice(0, h).reduce((a, x) => a + x.pace, 0) / h; }
+    // na bieżni tempo z zegarka pływa, a pas jedzie równo — liczy się tylko tętno
+    if (sp.length >= 3 && !eff?.treadmill) { const h = Math.floor(sp.length / 2); diff = sp.slice(-h).reduce((a, x) => a + x.pace, 0) / h - sp.slice(0, h).reduce((a, x) => a + x.pace, 0) / h; }
     if (k === 'race' || k === 'test') {
       if (diff != null) add('str', 'Rozłożenie sił', 20, diff <= 5 ? 1 : 1 - (diff - 5) / 30, 'druga połowa równo lub szybciej', diff <= 0 ? `szybciej o ${Math.round(-diff)} s/km` : `wolniej o ${Math.round(diff)} s/km`,
         diff > 5 ? 'Start za szybki — pierwszy kilometr w tempie docelowym, przyspieszaj dopiero w drugiej połowie.' : null);
     } else if (eff || diff != null) {
       const dr = eff ? eff.drift : 0;
       const sc = 1 - Math.max(0, (dr - 8) / 15) - Math.max(0, ((diff || 0) - 25) / 60);
-      add('str', 'Równość', 20, sc, 'dryf < 8%, równe tempo', `${eff ? 'dryf ' + Math.max(0, dr).toFixed(1).replace('.', ',') + '%' : ''}${eff && diff != null ? ', ' : ''}${diff != null ? (Math.abs(diff) < 8 ? 'tempo równe' : diff > 0 ? `2. połowa wolniej o ${Math.round(diff)} s` : `2. połowa szybciej o ${Math.round(-diff)} s`) : ''}`,
-        dr > 8 ? 'Tętno rosło pod koniec przy tym samym tempie — zacznij wolniej, przy dłuższych biegach pij.' : diff != null && diff > 25 ? 'Druga połowa wyraźnie wolniejsza — pierwsze kilometry spokojniej.' : null);
+      add('str', 'Równość', 20, sc, eff?.treadmill ? 'tętno przy stałej prędkości: wzrost < 8%' : 'dryf < 8%, równe tempo', `${eff?.treadmill ? `tętno ${eff.hr1} → ${eff.hr2}, ` : ''}${eff ? 'dryf ' + Math.max(0, dr).toFixed(1).replace('.', ',') + '%' : ''}${eff && diff != null ? ', ' : ''}${diff != null ? (Math.abs(diff) < 8 ? 'tempo równe' : diff > 0 ? `2. połowa wolniej o ${Math.round(diff)} s` : `2. połowa szybciej o ${Math.round(-diff)} s`) : ''}`,
+        dr > 8 ? (eff?.treadmill ? 'Przy stałej prędkości tętno wyraźnie rosło — na bieżni włącz wentylator, pij co 15–20 min, a gdy tętno dojdzie do granicy strefy, zmniejsz prędkość o 0,2–0,3 km/h.' : 'Tętno rosło pod koniec przy tym samym tempie — zacznij wolniej, przy dłuższych biegach pij.') : diff != null && diff > 25 ? 'Druga połowa wyraźnie wolniejsza — pierwsze kilometry spokojniej.' : null);
     }
   }
 

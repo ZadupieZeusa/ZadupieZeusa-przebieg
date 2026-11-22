@@ -1,6 +1,6 @@
 // Przebieg — analizator: strefy, obciążenie, raporty treningów i kondycji, skład ciała.
 // Czyste funkcje bez DOM. Teksty po polsku, liczone wyłącznie z danych użytkownika.
-import { isRun, fmtPace, fmtDur, fmtKm, vdot, BEST_DISTANCES, newRecordsFor, currentForm, weekStart, recordOk, isTreadmill } from './core.js?v=20261122a';
+import { isRun, fmtPace, fmtDur, fmtKm, vdot, BEST_DISTANCES, newRecordsFor, currentForm, weekStart, recordOk, isTreadmill } from './core.js?v=20261122b';
 
 export const DEFAULT_SETTINGS = { lthr: 164, thrPace: 416, restHr: 60, maxHr: 187, height: null };
 const DAY = 864e5;
@@ -88,6 +88,11 @@ function steadyMins(a) {
 export function efficiency(a) {
   const m = steadyMins(a);
   if (m.length < 10) return null;
+  // Bieżnia: pas jedzie ze stałą prędkością, a prędkość z zegarka (ruch ręki) pływa — dryf to sam wzrost tętna przy stałej prędkości.
+  if (isTreadmill(a) && a.pace) {
+    const half = m.length >> 1, h1 = mean(m.slice(0, half).map(x => x[0])), h2 = mean(m.slice(half).map(x => x[0]));
+    return { ef: 60000 / a.pace / mean(m.map(x => x[0])), drift: (h2 / h1 - 1) * 100, hr1: Math.round(h1), hr2: Math.round(h2), treadmill: true };
+  }
   const ef = arr => mean(arr.map(x => x[1] * 0.6)) / mean(arr.map(x => x[0]));
   const half = m.length >> 1;
   const e1 = ef(m.slice(0, half)), e2 = ef(m.slice(half));
@@ -103,8 +108,8 @@ export function paceAtHr(acts, refHr, from, to, mode = 'auto') {   // mode: auto
     for (const a of acts) {
       if (!isRun(a) || a.start < from || a.start >= to || !recordOk(a)) continue;
       if (onlyEasy && !EASY_TYPES.has(effType(a))) continue;
-      const adj = hrTempAdj(a.weather?.t);
-      for (const m of steadyMins(a)) { const h = m[0] - adj; if (Math.abs(h - refHr) <= 15) pts.push([h, m[1] / 100]); }
+      const adj = hrTempAdj(a.weather?.t), tm = isTreadmill(a) && a.pace ? 1000 / a.pace : null;   // bieżnia: stała prędkość pasa
+      for (const m of steadyMins(a)) { const h = m[0] - adj; if (Math.abs(h - refHr) <= 15) pts.push([h, tm ?? m[1] / 100]); }
     }
     return pts;
   };
@@ -219,7 +224,10 @@ export function workoutReport(a, acts, s, opts = {}) {
   // rozkład tempa i dryf tętna
   const eff = efficiency(a);
   const sp = (a.splits || []).filter(x => x.dist >= 900);
-  if (sp.length >= 3) {
+  if (eff?.treadmill) {
+    paras.push(eff.drift > 5 ? `Na bieżni prędkość była stała, a tętno wzrosło z ${eff.hr1} do ${eff.hr2} (dryf ${r1(eff.drift)}%). To zmęczenie, ciepło w pomieszczeniu albo za mało picia; przy łatwym bieganiu dryf powinien być poniżej 5–8%.`
+      : `Na bieżni prędkość była stała, a tętno prawie nie rosło (z ${eff.hr1} do ${eff.hr2}, dryf ${r1(Math.max(0, eff.drift))}%) — wytrzymałość tlenowa wystarczyła na ten bieg.`);
+  } else if (sp.length >= 3) {
     const half = Math.floor(sp.length / 2);
     const p1 = mean(sp.slice(0, half).map(x => x.pace)), p2 = mean(sp.slice(-half).map(x => x.pace));
     const diff = p2 - p1;
@@ -283,7 +291,7 @@ export function workoutReport(a, acts, s, opts = {}) {
   if (isRun(a)) {
     const tm = isTreadmill(a);
     ov.push(`${T.label}${tm ? ' na bieżni' : ''}: ${fmtKm(a.distance)} km w ${fmtDur(a.timer)}${a.pace ? `, średnio ${fmtPace(a.pace)}/km${tm ? ` (${(3600 / a.pace).toFixed(1).replace('.', ',')} km/h)` : ''}` : ''}${a.avgHr ? ` przy tętnie ${a.avgHr} bpm` : ''}.`);
-    if (tm && !a.tmDist) ov.push('Dystans liczył zegarek z ruchu ręki — wpisz niżej dystans z bieżni, żeby tempo było dokładne, a bieg liczył się do rekordów i formy.');
+    if (tm && !recordOk(a)) ov.push('Dystans liczył zegarek z ruchu ręki — wpisz niżej dystans z bieżni, żeby tempo było dokładne, a bieg liczył się do rekordów i formy.');
     if (zt) {
       const tot = zt.reduce((x, y) => x + y, 0) || 1;
       const easy = (zt[0] + zt[1] + zt[2]) / tot, hardM = Math.round((zt[4] + zt[5]) / 60);
@@ -296,7 +304,7 @@ export function workoutReport(a, acts, s, opts = {}) {
       if (dp < -5 && dh <= 1) ov.push(`Na tle podobnych biegów o ${Math.round(-dp)} s/km szybciej przy tym samym lub niższym tętnie — forma rośnie.`);
       else if (dp > 5 && dh >= 1) ov.push(`Wolniej niż zwykle przy wyższym tętnie — słabszy dzień (zmęczenie, sen, pogoda).`);
       else if (Math.abs(dp) <= 5 && dh <= -3) ov.push(`To samo tempo co zwykle, ale tętno niższe o ${Math.round(-dh)} — serce pracuje oszczędniej.`);
-    } else if (eff && eff.drift > 5) ov.push(`Tętno rosło pod koniec (dryf ${r1(eff.drift)}%) — zmęczenie albo za szybki start.`);
+    } else if (eff && eff.drift > 5) ov.push(eff.treadmill ? `Przy stałej prędkości tętno wzrosło z ${eff.hr1} do ${eff.hr2} (dryf ${r1(eff.drift)}%) — zmęczenie albo ciepło w pomieszczeniu.` : `Tętno rosło pod koniec (dryf ${r1(eff.drift)}%) — zmęczenie albo za szybki start.`);
     if (a.cadence && a.cadence < 160 && a.cadence > 120) ov.push(`Kadencja ${a.cadence} kroków/min — krótszy, szybszy krok (165–175) odciąży kolana i ścięgna.`);
     const L = Math.round(load);
     ov.push(L < 40 ? 'Lekkie obciążenie — jutro możesz normalnie trenować.' : L < 80 ? 'Umiarkowane obciążenie — regeneracja ok. 24 h.' : L < 130 ? 'Duże obciążenie — następny mocny trening najwcześniej za 2 dni.' : 'Bardzo duże obciążenie — 2–3 dni luźno albo wolne.');
@@ -522,7 +530,7 @@ export function annotateTypes(acts, s) {
 }
 
 // ══ WERSJA 3 ════════════════════════════════════════════════════════════════
-import { isStrength, haversine, recordProgression, weekStreak } from './core.js?v=20261122a';
+import { isStrength, haversine, recordProgression, weekStreak } from './core.js?v=20261122b';
 
 // ── AUTOMATYCZNY PRÓG ──────────────────────────────────────────────────────
 // Najmocniejsze równe 20 minut biegu (bez rozgrzewki, bez postojów): średnie tętno ≈ próg
