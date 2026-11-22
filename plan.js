@@ -2,8 +2,8 @@
 // Plan to kolejka treningów w ustalonej kolejności. Daty nie są zapisane na sztywno:
 // liczymy je za każdym razem od ostatniego wykonanego treningu, więc opuszczony dzień
 // nigdy nie przepada — trening przechodzi na najbliższy możliwy dzień, a reszta planu za nim.
-import { isRun, fmtDur, fmtPace, fmtKm, vdot as vdotOf, timeForVdot, currentForm, weekStart } from './core.js?v=20261118a';
-import { zonesFor, zoneTimes, TYPES, intensitySplit, paceAtHr, easyHrMax, countReps, efficiency } from './analysis.js?v=20261118a';
+import { isRun, fmtDur, fmtPace, fmtKm, vdot as vdotOf, timeForVdot, currentForm, weekStart, kmh } from './core.js?v=20261122a';
+import { zonesFor, zoneTimes, TYPES, intensitySplit, paceAtHr, easyHrMax, countReps, efficiency } from './analysis.js?v=20261122a';
 
 const DAY = 864e5;
 export const DAY_NAMES = ['niedziela', 'poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'sobota'];
@@ -56,9 +56,9 @@ export function sessionInfo(s, set, plan = null) {
   const z = zonesFor(set.lthr);
   const easy = `${z[1].lo}–${z[1].hi}`, thr = `${z[3].lo}–${z[3].hi}`, z5 = `${z[4].lo}+`;
   const P = plan?.meta?.paces;
-  const ep = P?.easy ? ` (ok. ${fmtPace(P.easy[0])}–${fmtPace(P.easy[1])}/km)` : '';
-  const tp = P ? `, tempo ok. ${fmtPace(P.thr)}/km` : '';
-  const ip = P ? `, tempo ok. ${fmtPace(P.int)}/km` : '';
+  const ep = P?.easy ? ` (ok. ${fmtPace(P.easy[0])}–${fmtPace(P.easy[1])}/km · bieżnia ${kmh(P.easy[1])}–${kmh(P.easy[0])} km/h)` : '';
+  const tp = P ? `, tempo ok. ${fmtPace(P.thr)}/km (bieżnia ${kmh(P.thr)} km/h)` : '';
+  const ip = P ? `, tempo ok. ${fmtPace(P.int)}/km (bieżnia ${kmh(P.int)} km/h)` : '';
   switch (s.kind) {
     case 'tempo': return { title: `Bieg w tempie progowym ${s.work} min`, tone: 'hard', short: `${s.work} min na progu`,
       steps: ['10–15 min rozgrzewki w strefie 2.', `${s.work} min ciągle w strefie progu: ${thr} bpm${tp}.`, '10 min schłodzenia.', 'Równo od początku do końca — lepiej trochę za wolno niż za szybko.'] };

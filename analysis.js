@@ -1,6 +1,6 @@
 // Przebieg — analizator: strefy, obciążenie, raporty treningów i kondycji, skład ciała.
 // Czyste funkcje bez DOM. Teksty po polsku, liczone wyłącznie z danych użytkownika.
-import { isRun, fmtPace, fmtDur, fmtKm, vdot, BEST_DISTANCES, newRecordsFor, currentForm, weekStart } from './core.js?v=20261118a';
+import { isRun, fmtPace, fmtDur, fmtKm, vdot, BEST_DISTANCES, newRecordsFor, currentForm, weekStart, recordOk, isTreadmill } from './core.js?v=20261122a';
 
 export const DEFAULT_SETTINGS = { lthr: 164, thrPace: 416, restHr: 60, maxHr: 187, height: null };
 const DAY = 864e5;
@@ -101,7 +101,7 @@ export function paceAtHr(acts, refHr, from, to, mode = 'auto') {   // mode: auto
   const collect = onlyEasy => {
     const pts = [];
     for (const a of acts) {
-      if (!isRun(a) || a.start < from || a.start >= to) continue;
+      if (!isRun(a) || a.start < from || a.start >= to || !recordOk(a)) continue;
       if (onlyEasy && !EASY_TYPES.has(effType(a))) continue;
       const adj = hrTempAdj(a.weather?.t);
       for (const m of steadyMins(a)) { const h = m[0] - adj; if (Math.abs(h - refHr) <= 15) pts.push([h, m[1] / 100]); }
@@ -187,7 +187,7 @@ export const effType = a => plannedType(a) || a._type;
 const EASY_TYPES = new Set(['recovery', 'easy', 'long']);
 function similarRuns(a, acts, type) {
   return acts.filter(x => isRun(x) && x.id !== a.id && x.start < a.start && x.start > a.start - 90 * DAY
-    && Math.abs(x.distance - a.distance) <= a.distance * 0.3 && effType(x) === type);
+    && Math.abs(x.distance - a.distance) <= a.distance * 0.3 && effType(x) === type && isTreadmill(x) === isTreadmill(a));
 }
 export function workoutReport(a, acts, s, opts = {}) {
   const detected = a._type || classify(a, acts, s);
@@ -281,7 +281,9 @@ export function workoutReport(a, acts, s, opts = {}) {
   // ── podsumowanie: kilka zdań „po ludzku” na górę raportu ──
   const ov = [];
   if (isRun(a)) {
-    ov.push(`${T.label}: ${fmtKm(a.distance)} km w ${fmtDur(a.timer)}${a.pace ? `, średnio ${fmtPace(a.pace)}/km` : ''}${a.avgHr ? ` przy tętnie ${a.avgHr} bpm` : ''}.`);
+    const tm = isTreadmill(a);
+    ov.push(`${T.label}${tm ? ' na bieżni' : ''}: ${fmtKm(a.distance)} km w ${fmtDur(a.timer)}${a.pace ? `, średnio ${fmtPace(a.pace)}/km${tm ? ` (${(3600 / a.pace).toFixed(1).replace('.', ',')} km/h)` : ''}` : ''}${a.avgHr ? ` przy tętnie ${a.avgHr} bpm` : ''}.`);
+    if (tm && !a.tmDist) ov.push('Dystans liczył zegarek z ruchu ręki — wpisz niżej dystans z bieżni, żeby tempo było dokładne, a bieg liczył się do rekordów i formy.');
     if (zt) {
       const tot = zt.reduce((x, y) => x + y, 0) || 1;
       const easy = (zt[0] + zt[1] + zt[2]) / tot, hardM = Math.round((zt[4] + zt[5]) / 60);
@@ -520,7 +522,7 @@ export function annotateTypes(acts, s) {
 }
 
 // ══ WERSJA 3 ════════════════════════════════════════════════════════════════
-import { isStrength, haversine, recordProgression, weekStreak } from './core.js?v=20261118a';
+import { isStrength, haversine, recordProgression, weekStreak } from './core.js?v=20261122a';
 
 // ── AUTOMATYCZNY PRÓG ──────────────────────────────────────────────────────
 // Najmocniejsze równe 20 minut biegu (bez rozgrzewki, bez postojów): średnie tętno ≈ próg

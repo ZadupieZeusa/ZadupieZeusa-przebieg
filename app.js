@@ -1,8 +1,8 @@
 // Przebieg — interfejs, synchronizacja z Dyskiem Google, import, widoki.
-const APP_VER = '20261118a';
-import * as C from './core.js?v=20261118a';
-import * as A from './analysis.js?v=20261118a';
-import * as P from './plan.js?v=20261118a';
+const APP_VER = '20261122a';
+import * as C from './core.js?v=20261122a';
+import * as A from './analysis.js?v=20261122a';
+import * as P from './plan.js?v=20261122a';
 
 // ══ KONFIGURACJA ════════════════════════════════════════════════════════════
 // Ten sam klient OAuth co FotoPlaner (autoryzowany adres: zadupiezeusa.github.io).
@@ -34,6 +34,7 @@ const ICON = {
   plan: '<rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M3.5 9.5h17M8 2.5v4M16 2.5v4"/><path d="M8.5 14.5l2.2 2.2 4.8-4.8"/>',
   body: '<rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path d="M8 10.5a4 4 0 0 1 8 0"/><path d="M12 10.5l1.6-2.2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  calc: '<circle cx="12" cy="13" r="8"/><path d="M12 13l3.5-3.5M10 2.5h4M12 2.5V5"/>',
   fit: '<path d="M13 4l-2 6h5l-6 10 2-7H7z"/>',
   scale: '<rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path d="M8 10.5a4 4 0 0 1 8 0"/><path d="M12 10.5l1.6-2.2"/>',
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 14h6M9 17h4"/>',
@@ -46,6 +47,7 @@ const VIEWS = [
   { key: 'list', label: 'Treningi', icon: 'runs' },
   { key: 'progress', label: 'Postęp', icon: 'trend' },
   { key: 'body', label: 'Ciało', icon: 'body' },
+  { key: 'calc', label: 'Tempo', icon: 'calc' },
 ];
 
 // ══ STAN ════════════════════════════════════════════════════════════════════
@@ -328,7 +330,7 @@ async function sync({ quiet = true } = {}) {
 
 // ══ IMPORT ══════════════════════════════════════════════════════════════════
 let vendor;
-const getVendor = async () => vendor ||= await import('./vendor.js?v=20261118a');
+const getVendor = async () => vendor ||= await import('./vendor.js?v=20261122a');
 async function expandFiles(fileList) {
   const V = await getVendor();
   const out = [];
@@ -443,20 +445,27 @@ function prItemHtml(r) {
   return `<div class="pr-item">🏆 <span><b>${esc(r.label)}:</b> ${C.fmtDur(r.time)}${diff}</span></div>`;
 }
 
+// wykresy biegu z bieżni po korekcie dystansu: dystans i tempo przeskalowane tak jak podsumowanie
+function scaleStreams(a, s) {
+  const f = a.tmFactor; if (!s || !f || f === 1) return s;
+  return { ...s, d: s.d?.map(x => x * f), pace: s.pace?.map(p => p != null ? Math.round(p / f) : p) };
+}
 async function getStreams(a) {
   let s = await idb.get('streams', a.id);
-  if (s && s.engine === C.ENGINE_VERSION) return s;
-  if (!a.fileId) return s || null;
+  if (s && s.engine === C.ENGINE_VERSION) return scaleStreams(a, s);
+  if (!a.fileId) return scaleStreams(a, s) || null;
   const buf = await downloadRaw(a.fileId);
   const V = await getVendor();
   const built = C.buildActivity(C.parseFit(buf, V));
   s = built.streams;
   await idb.put('streams', a.id, s);
   // przy okazji uzupełnij brakujące pola nowego silnika
-  if ((a.engine || 0) < C.ENGINE_VERSION) { Object.assign(a, built.summary, keepFields(a)); a.updated = Date.now(); changed(); }
-  return s;
+  if ((a.engine || 0) < C.ENGINE_VERSION) { rebuildFrom(a, built.summary); a.updated = Date.now(); changed(); }
+  return scaleStreams(a, s);
 }
-const keepFields = a => ({ id: a.id, fileId: a.fileId, fileName: a.fileName, title: a.title, note: a.note, weather: a.weather, shoe: a.shoe, kind: a.kind });
+const keepFields = a => ({ id: a.id, fileId: a.fileId, fileName: a.fileName, title: a.title, note: a.note, weather: a.weather, shoe: a.shoe, kind: a.kind, surface: a.surface, tmDist: a.tmDist, tmIncline: a.tmIncline });
+// nowe podsumowanie z pliku + ponowna korekta dystansu z bieżni
+function rebuildFrom(a, summary, extra = {}) { const k = keepFields(a); delete a.raw; delete a.tmFactor; Object.assign(a, summary, k, extra); C.applyTreadmill(a); }
 async function recomputeAll() {
   if (!await ensureToken(true)) { toast('Najpierw połącz się z Google', true); return; }
   const list = acts().filter(a => a.fileId);
@@ -469,7 +478,7 @@ async function recomputeAll() {
     m.querySelector('#rc-bar').style.width = (i / list.length * 100) + '%';
     try {
       const { summary, streams } = C.buildActivity(C.parseFit(await downloadRaw(a.fileId), V));
-      Object.assign(a, summary, keepFields(a), { updated: Date.now() });
+      rebuildFrom(a, summary, { updated: Date.now() });
       await idb.put('streams', a.id, streams); ok++;
     } catch (e) { fail++; }
   }
@@ -733,10 +742,24 @@ async function openDetail(id) {
   html += `<div class="sec">Międzyczasy</div>${splitsHtml(a)}`;
   html += `<div class="sec">Jak było?</div><div class="card" id="note-slot"></div>`;
   if (run) html += `<div class="sec">Buty</div><div class="card pad" id="shoe-slot"></div>`;
-  html += `<div style="display:flex;gap:8px;margin-top:22px;flex-wrap:wrap"><button class="btn" id="d-rename">✎ Zmień nazwę</button>${!run ? '<button class="btn" id="d-kind">To trening siłowy</button>' : ''}<button class="btn danger" id="d-del">Usuń trening</button></div>`;
+  if (run) html += treadmillHtml(a);
+  html += `<div style="display:flex;gap:8px;margin-top:22px;flex-wrap:wrap"><button class="btn" id="d-rename">✎ Zmień nazwę</button>${run ? `<button class="btn" id="d-surf">${C.isTreadmill(a) ? 'To był bieg w plenerze' : 'To był bieg na bieżni'}</button>` : '<button class="btn" id="d-kind">To trening siłowy</button>'}<button class="btn danger" id="d-del">Usuń trening</button></div>`;
   $('#detail-inner').innerHTML = html;
   renderReport(); renderNote(); renderShoePick();
   $('#d-kind')?.addEventListener('click', () => { a.kind = 'strength'; a.updated = Date.now(); changed(); openDetail(a.id); renderView(); });
+  $('#d-surf')?.addEventListener('click', () => {
+    a.surface = C.isTreadmill(a) ? 'outdoor' : 'treadmill';
+    if (a.surface === 'outdoor') { a.tmDist = null; a.tmIncline = null; C.applyTreadmill(a); }
+    a.updated = Date.now(); typesDirty = true; changed(); openDetail(a.id); renderView();
+  });
+  $('#tm-save')?.addEventListener('click', () => {
+    const km = parseFloat(($('#tm-km').value || '').replace(',', '.')), inc = parseFloat(($('#tm-inc').value || '').replace(',', '.'));
+    a.surface = 'treadmill';
+    a.tmDist = km > 0.2 && km < 100 ? Math.round(km * 1000) : null;
+    a.tmIncline = Number.isFinite(inc) && inc >= 0 && inc <= 20 ? inc : null;
+    C.applyTreadmill(a); a.updated = Date.now(); typesDirty = true; changed();
+    toast(a.tmDist ? '✓ Dystans z bieżni zapisany — bieg liczy się do rekordów i formy' : 'Zapisano'); openDetail(a.id); renderView();
+  });
   $('#d-rename').onclick = () => renameActivity(a);
   $('#d-del').onclick = () => deleteActivity(a);
   $$('.effort-chip').forEach(b => b.onclick = () => toggleEffort(b));
@@ -1801,10 +1824,65 @@ function setView(v) {
   $('#page-title').textContent = VIEWS.find(x => x.key === v).label;
   renderView(); $('#main').scrollTop = 0;
 }
+// ── BIEŻNIA: karta w szczegółach biegu ──
+function treadmillHtml(a) {
+  if (!C.isTreadmill(a)) return '';
+  const raw = a.raw?.distance ?? a.distance;
+  const speed = a.pace ? C.kmh(a.pace) : '–';
+  return `<div class="sec">Bieżnia</div><div class="card pad tm-card">
+    <div class="tm-top"><div><div class="muted small">średnia prędkość</div><b class="num">${speed} <small>km/h</small></b></div>${a.tmIncline != null ? `<div><div class="muted small">nachylenie</div><b class="num">${String(a.tmIncline).replace('.', ',')} <small>%</small></b></div>` : ''}<div><div class="muted small">dystans z zegarka</div><b class="num">${C.fmtKm(raw)} <small>km</small></b></div></div>
+    <p class="small" style="margin:10px 0 0;line-height:1.5">${a.tmDist ? `Dystans poprawiony według bieżni (${C.fmtKm(a.tmDist)} km, zegarek liczył ${C.fmtKm(raw)} km). Tempo, międzyczasy i najlepsze odcinki są przeliczone — bieg liczy się do rekordów i formy.` : 'Na bieżni zegarek liczy dystans z ruchu ręki i często się myli. Wpisz dystans z wyświetlacza bieżni — dopiero wtedy bieg liczy się do rekordów, formy i tempa przy tętnie. Plan i strefy tętna działają normalnie.'}</p>
+    <div class="form"><label>Dystans z bieżni (km)<input id="tm-km" type="text" inputmode="decimal" placeholder="np. 5,20" value="${a.tmDist ? (a.tmDist / 1000).toFixed(2).replace('.', ',') : ''}"></label>
+    <label>Nachylenie (%)<input id="tm-inc" type="text" inputmode="decimal" placeholder="np. 1" value="${a.tmIncline ?? ''}"></label></div>
+    <button class="btn" id="tm-save" style="margin-top:10px">Zapisz</button></div>`;
+}
+
+// ── KALKULATOR TEMPA I PRĘDKOŚCI ──
+const parsePace = v => { const m = String(v || '').trim().match(/^(\d{1,2})[:.,'](\d{1,2})$/); if (m) return +m[1] * 60 + +m[2]; const n = parseFloat(String(v).replace(',', '.')); return n > 0 ? Math.round(n * 60) : null; };
+const parseTime = v => { const p = String(v || '').trim().split(/[:.]/).map(Number); if (!p.length || p.some(x => !Number.isFinite(x))) return null; return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p.length === 2 ? p[0] * 60 + p[1] : p[0] * 60; };
+let calcState = { pace: '7:30', speed: '', dist: '5', time: '' };
+function renderCalc() {
+  const el = $('#view-calc'), s = S();
+  const z = A.zonesFor(s.lthr);
+  const P = activePlan() ? db.plan.meta?.paces : null;
+  const own = [];
+  if (P?.easy) own.push(['Spokojny / długi', `${C.fmtPace(P.easy[0])}–${C.fmtPace(P.easy[1])}`, `${C.kmh(P.easy[1])}–${C.kmh(P.easy[0])}`, `tętno ${z[1].lo}–${z[1].hi}`]);
+  if (P?.thr) own.push(['Próg', C.fmtPace(P.thr), C.kmh(P.thr), `tętno ${z[3].lo}–${z[3].hi}`]);
+  if (P?.int) own.push(['Interwały', C.fmtPace(P.int), C.kmh(P.int), `tętno ${z[4].lo}+`]);
+  if (!P && s.thrPace) own.push(['Próg (z ustawień)', C.fmtPace(s.thrPace), C.kmh(s.thrPace), `tętno ${z[3].lo}–${z[3].hi}`]);
+  const rows = []; for (let p = 300; p <= 600; p += 15) rows.push(p);
+  el.innerHTML = `
+    <div class="card pad"><div class="sec" style="margin-top:0">Tempo ↔ prędkość</div>
+      <div class="form"><label>Tempo (min:s /km)<input id="c-pace" type="text" inputmode="decimal" placeholder="7:30" value="${esc(calcState.pace)}"></label>
+      <label>Prędkość (km/h)<input id="c-speed" type="text" inputmode="decimal" placeholder="8,0" value="${esc(calcState.speed)}"></label></div>
+      <p class="muted small" id="c-hint" style="margin:8px 0 0"></p></div>
+    <div class="card pad"><div class="sec" style="margin-top:0">Czas na dystansie</div>
+      <div class="form"><label>Dystans (km)<input id="c-dist" type="text" inputmode="decimal" value="${esc(calcState.dist)}"></label>
+      <label>Czas (h:mm:ss albo mm:ss)<input id="c-time" type="text" inputmode="decimal" placeholder="35:00" value="${esc(calcState.time)}"></label></div>
+      <div class="calc-out" id="c-out"></div></div>
+    ${own.length ? `<div class="card pad"><div class="sec" style="margin-top:0">Twoje tempa${P ? ' z planu' : ''}</div><table class="calc-tbl"><thead><tr><th></th><th>/km</th><th>km/h</th><th></th></tr></thead><tbody>${own.map(r => `<tr><td><b>${r[0]}</b></td><td class="num">${r[1]}</td><td class="num"><b>${r[2]}</b></td><td class="muted small">${r[3]}</td></tr>`).join('')}</tbody></table>
+      <p class="muted small" style="margin:8px 0 0">Na bieżni i tak pilnuj tętna — gdy rośnie, zmniejsz prędkość o 0,2–0,5 km/h.</p></div>` : ''}
+    <div class="card pad"><div class="sec" style="margin-top:0">Ściąga</div><table class="calc-tbl"><thead><tr><th>/km</th><th>km/h</th><th>5 km</th><th>10 km</th></tr></thead><tbody>${rows.map(p => `<tr><td class="num">${C.fmtPace(p)}</td><td class="num"><b>${C.kmh(p)}</b></td><td class="num muted">${C.fmtDur(p * 5)}</td><td class="num muted">${C.fmtDur(p * 10)}</td></tr>`).join('')}</tbody></table></div>
+    <div class="card pad"><div class="sec" style="margin-top:0">Bieżnia a plener</div><p class="small" style="margin:0;line-height:1.55">Na bieżni nie ma wiatru ani nierówności, więc ta sama prędkość jest trochę łatwiejsza niż w plenerze. Ustaw <b>nachylenie 1%</b> — wtedy wysiłek odpowiada bieganiu na zewnątrz. Zegarek na bieżni liczy dystans z ruchu ręki, więc po biegu wpisz w treningu dystans z wyświetlacza bieżni.</p></div>`;
+  const pace = $('#c-pace'), speed = $('#c-speed'), dist = $('#c-dist'), time = $('#c-time');
+  const out = () => {
+    const p = parsePace(pace.value), km = parseFloat((dist.value || '').replace(',', '.')), t = parseTime(time.value);
+    $('#c-hint').textContent = p ? `${C.fmtPace(p)} /km = ${C.kmh(p)} km/h · 1 km w ${C.fmtDur(p)}` : '';
+    let h = '';
+    if (km > 0 && t) h = `Tempo <b>${C.fmtPace(t / km)}/km</b> · prędkość <b>${C.kmh(t / km)} km/h</b>`;
+    else if (km > 0 && p) h = `Przy ${C.fmtPace(p)}/km: <b>${C.fmtDur(p * km)}</b> na ${String(km).replace('.', ',')} km`;
+    $('#c-out').innerHTML = h || '<span class="muted small">Wpisz czas, żeby policzyć tempo — albo zostaw puste, a policzę czas z tempa powyżej.</span>';
+    calcState = { pace: pace.value, speed: speed.value, dist: dist.value, time: time.value };
+  };
+  pace.oninput = () => { const p = parsePace(pace.value); speed.value = p ? C.kmh(p) : ''; out(); };
+  speed.oninput = () => { const v = parseFloat((speed.value || '').replace(',', '.')); if (v > 0) pace.value = C.fmtPace(3600 / v); out(); };
+  dist.oninput = out; time.oninput = out;
+  if (!speed.value) pace.oninput(); else out();
+}
 function renderView() {
   syncPlanTypes();
   if (view !== 'progress' && view !== 'body') killCharts();
-  if (view === 'home') renderHome(); else if (view === 'plan') renderPlan(); else if (view === 'list') renderList(); else if (view === 'progress') renderProgress(); else renderBody();
+  if (view === 'home') renderHome(); else if (view === 'plan') renderPlan(); else if (view === 'list') renderList(); else if (view === 'progress') renderProgress(); else if (view === 'calc') renderCalc(); else renderBody();
 }
 // typy biegów wg planu — porównania i „tempo przy tętnie” liczą bieg tym, czym miał być
 function syncPlanTypes() {

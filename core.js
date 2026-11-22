@@ -20,6 +20,31 @@ export const BEST_DISTANCES = [
 const SEMI = 180 / 2 ** 31;
 const RUN_SPORTS = new Set(['running', 'trailRunning', 'treadmillRunning']);
 
+// ── BIEŻNIA ── wykrywana z pliku (subSport treadmill/indoor albo bieg bez GPS); można ręcznie zmienić (a.surface)
+export function isTreadmill(a) {
+  if (!a || a.kind === 'strength') return false;
+  if (a.surface === 'treadmill') return true;
+  if (a.surface === 'outdoor') return false;
+  return (a.sport === 'running' || RUN_SPORTS.has(a.sport)) && (/treadmill|indoor/i.test(a.subSport || '') || !a.startPos);
+}
+// bieg z bieżni liczy się do rekordów i formy tylko z dystansem wpisanym z bieżni (zegarek na bieżni myli dystans)
+export const recordOk = a => !isTreadmill(a) || !!a.tmDist;
+export const kmh = sPerKm => sPerKm ? (3600 / sPerKm).toFixed(1).replace('.', ',') : '–';
+// korekta dystansu z wyświetlacza bieżni: przeskalowanie dystansu, tempa, międzyczasów, minut i najlepszych odcinków
+export function applyTreadmill(a) {
+  if (a.tmDist && !a.raw) a.raw = { distance: a.distance, pace: a.pace, bests: a.bests, splits: a.splits, mins: a.mins };
+  if (!a.raw) return a;
+  const R = a.raw;
+  if (!a.tmDist || !R.distance) { Object.assign(a, R); delete a.raw; delete a.tmFactor; return a; }
+  const f = a.tmDist / R.distance;
+  a.tmFactor = f;
+  a.distance = Math.round(a.tmDist);
+  a.pace = R.pace ? R.pace / f : R.pace;
+  a.splits = (R.splits || []).map(x => ({ ...x, pace: x.pace ? x.pace / f : x.pace }));
+  a.mins = (R.mins || []).map(m => [m[0], m[1] != null ? Math.round(m[1] * f) : m[1], ...m.slice(2)]);
+  a.bests = Object.fromEntries(Object.entries(R.bests || {}).filter(([m]) => +m <= a.tmDist + 1).map(([m, t]) => [m, Math.round(t / f)]));
+  return a;
+}
 export function isRun(a) { return a && a.kind !== 'strength' && (a.sport === 'running' || RUN_SPORTS.has(a.sport)); }
 // trening siłowy: z zegarka (training / fitnessEquipment / podtyp strength) albo oznaczony ręcznie
 export function isStrength(a) {
@@ -431,7 +456,7 @@ export function recordTables(acts, topN = 10) {
   const out = {};
   for (const { m } of BEST_DISTANCES) {
     const list = [];
-    for (const a of runs) { const t = a.bests?.[m]; if (t) list.push({ id: a.id, start: a.start, time: t }); }
+    for (const a of runs) { if (!recordOk(a)) continue; const t = a.bests?.[m]; if (t) list.push({ id: a.id, start: a.start, time: t }); }
     list.sort((x, y) => x.time - y.time);
     out[m] = list.slice(0, topN);
   }
@@ -440,7 +465,7 @@ export function recordTables(acts, topN = 10) {
 
 // Historia poprawiania rekordu: kolejne treningi, które pobiły dotychczasowy najlepszy czas
 export function recordProgression(acts, m) {
-  const runs = acts.filter(a => isRun(a) && a.bests?.[m]).sort((a, b) => a.start - b.start);
+  const runs = acts.filter(a => isRun(a) && recordOk(a) && a.bests?.[m]).sort((a, b) => a.start - b.start);
   const prog = [];
   let best = Infinity;
   for (const a of runs) if (a.bests[m] < best) { best = a.bests[m]; prog.push({ id: a.id, start: a.start, time: best }); }
@@ -449,8 +474,8 @@ export function recordProgression(acts, m) {
 
 // Które rekordy pobił dany trening (w porównaniu z treningami wcześniejszymi)
 export function newRecordsFor(act, acts) {
-  if (!isRun(act)) return [];
-  const earlier = acts.filter(a => isRun(a) && a.start < act.start && a.id !== act.id);
+  if (!isRun(act) || !recordOk(act)) return [];
+  const earlier = acts.filter(a => isRun(a) && recordOk(a) && a.start < act.start && a.id !== act.id);
   const res = [];
   for (const { m, label } of BEST_DISTANCES) {
     const t = act.bests?.[m]; if (!t) continue;
@@ -482,7 +507,7 @@ export function currentForm(acts, now = Date.now(), days = 90) {
   const from = now - days * 864e5;
   let best = null;
   for (const a of acts) {
-    if (!isRun(a) || a.start < from) continue;
+    if (!isRun(a) || !recordOk(a) || a.start < from) continue;
     for (const { m, label } of BEST_DISTANCES) {
       if (m < 3000) continue;
       const t = a.bests?.[m]; if (!t) continue;
