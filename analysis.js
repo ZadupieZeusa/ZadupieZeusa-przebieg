@@ -1,6 +1,6 @@
 // Przebieg — analizator: strefy, obciążenie, raporty treningów i kondycji, skład ciała.
 // Czyste funkcje bez DOM. Teksty po polsku, liczone wyłącznie z danych użytkownika.
-import { isRun, fmtPace, fmtDur, fmtKm, vdot, BEST_DISTANCES, newRecordsFor, currentForm, weekStart, recordOk, isTreadmill } from './core.js?v=20261204a';
+import { isRun, fmtPace, fmtDur, fmtKm, vdot, BEST_DISTANCES, newRecordsFor, currentForm, weekStart, recordOk, isTreadmill } from './core.js?v=20261204b';
 
 export const DEFAULT_SETTINGS = { lthr: 164, thrPace: 416, restHr: 60, maxHr: 187, height: null };
 const DAY = 864e5;
@@ -530,7 +530,7 @@ export function annotateTypes(acts, s) {
 }
 
 // ══ WERSJA 3 ════════════════════════════════════════════════════════════════
-import { isStrength, haversine, recordProgression, weekStreak } from './core.js?v=20261204a';
+import { isStrength, haversine, recordProgression, weekStreak } from './core.js?v=20261204b';
 
 // ── AUTOMATYCZNY PRÓG ──────────────────────────────────────────────────────
 // Najmocniejsze równe 20 minut biegu (bez rozgrzewki, bez postojów): średnie tętno ≈ próg

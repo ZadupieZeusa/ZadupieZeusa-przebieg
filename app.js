@@ -1,8 +1,8 @@
 // Przebieg — interfejs, synchronizacja z Dyskiem Google, import, widoki.
-const APP_VER = '20261204a';
-import * as C from './core.js?v=20261204a';
-import * as A from './analysis.js?v=20261204a';
-import * as P from './plan.js?v=20261204a';
+const APP_VER = '20261204b';
+import * as C from './core.js?v=20261204b';
+import * as A from './analysis.js?v=20261204b';
+import * as P from './plan.js?v=20261204b';
 
 // ══ KONFIGURACJA ════════════════════════════════════════════════════════════
 // Ten sam klient OAuth co FotoPlaner (autoryzowany adres: zadupiezeusa.github.io).
@@ -333,7 +333,7 @@ async function sync({ quiet = true } = {}) {
 
 // ══ IMPORT ══════════════════════════════════════════════════════════════════
 let vendor;
-const getVendor = async () => vendor ||= await import('./vendor.js?v=20261204a');
+const getVendor = async () => vendor ||= await import('./vendor.js?v=20261204b');
 async function expandFiles(fileList) {
   const V = await getVendor();
   const out = [];
@@ -1909,7 +1909,7 @@ function racesHtml(withPast) {
   h += `<div class="card">`;
   for (const r of up) {
     const dd = Math.round((r.date - today) / 864e5);
-    h += `<div class="race-row"><div class="race-d"><b>${fmtDateShort(r.date)}</b><small>${dd === 0 ? 'dziś' : dd === 1 ? 'jutro' : `za ${dd} dni`}</small></div><div class="race-t"><b>${esc(r.name || 'Zawody')}</b><small>${esc(P.raceDistLabel(r.dist))}${r.target ? ` · cel ${C.fmtDur(r.target)} · ${C.fmtPace(r.target / r.dist * 1000)}/km` : ''}</small></div><button class="race-x" data-race-del="${r.id}" title="Usuń">✕</button></div>`;
+    h += `<div class="race-row up" data-race-edit="${r.id}" title="Edytuj"><div class="race-d"><b>${fmtDateShort(r.date)}</b><small>${dd === 0 ? 'dziś' : dd === 1 ? 'jutro' : `za ${dd} dni`}</small></div><div class="race-t"><b>${esc(r.name || 'Zawody')}</b><small>${esc(P.raceDistLabel(r.dist))}${r.target ? ` · cel ${C.fmtDur(r.target)} · ${C.fmtPace(r.target / r.dist * 1000)}/km` : ''}</small></div><button class="race-x" data-race-del="${r.id}" title="Usuń">✕</button></div>`;
   }
   const rows = [...past.map(r => ({ r, a: raceResult(r) })), ...manual.map(a => ({ r: null, a }))].sort((x, y) => (y.a?.start || y.r.date) - (x.a?.start || x.r.date));
   for (const { r, a } of rows) {
@@ -1920,39 +1920,63 @@ function racesHtml(withPast) {
   return h + `</div>`;
 }
 function bindRaces(el) {
-  el.querySelectorAll('[data-race-add]').forEach(b => b.onclick = raceForm);
+  el.querySelectorAll('[data-race-add]').forEach(b => b.onclick = () => raceForm());
+  el.querySelectorAll('[data-race-edit]').forEach(b => b.onclick = () => raceForm(db.races.find(x => x.id === b.dataset.raceEdit)));
   el.querySelectorAll('[data-race-del]').forEach(b => b.onclick = e => {
     e.stopPropagation();
     const r = db.races.find(x => x.id === b.dataset.raceDel); if (!r || !confirm(`Usunąć zawody „${r.name || P.raceDistLabel(r.dist)}”? Plan wróci do zwykłych treningów.`)) return;
     db.races = db.races.filter(x => x.id !== r.id); db.racesDeleted = [...(db.racesDeleted || []), r.id]; changed(); renderView();
   });
 }
-function raceForm() {
+function raceForm(edit = null) {
   const iso = d => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
   const nextSun = P.dayStart(Date.now()) + ((7 - new Date(Date.now()).getDay()) % 7) * 864e5;
-  const m = modal(`<h3>Dodaj zawody</h3>
-    <div class="form"><label>Nazwa<input id="rf-name" type="text" placeholder="np. Bieg Mikołajkowy"></label>
-    <label>Data<input id="rf-date" type="date" value="${iso(nextSun)}"></label></div>
-    <div class="wiz-q">Dystans</div><div class="chips">${P.RACE_DISTS.map(([d, l], i) => `<button class="chip ${i === 0 ? 'active' : ''}" data-rd="${d}">${l}</button>`).join('')}<button class="chip" data-rd="x">inny</button></div>
-    <div class="form"><label id="rf-km-l" style="display:none">Dystans (km)<input id="rf-km" type="text" inputmode="decimal" placeholder="np. 7,5"></label>
-    <label>Cel (opcjonalnie, h:mm:ss albo mm:ss)<input id="rf-tgt" type="text" inputmode="decimal" placeholder="np. 32:30"></label></div>
+  const std = edit ? P.RACE_DISTS.find(([d]) => Math.abs(d - edit.dist) < 1) : P.RACE_DISTS[0];
+  const m = modal(`<h3>${edit ? 'Edytuj zawody' : 'Dodaj zawody'}</h3>
+    <div class="form"><label>Nazwa<input id="rf-name" type="text" placeholder="np. Bieg Mikołajkowy" value="${esc(edit?.name || '')}"></label>
+    <label>Data<input id="rf-date" type="date" value="${iso(edit?.date ?? nextSun)}"></label></div>
+    <div class="wiz-q">Dystans</div><div class="chips">${P.RACE_DISTS.map(([d, l]) => `<button class="chip ${std && std[0] === d ? 'active' : ''}" data-rd="${d}">${l}</button>`).join('')}<button class="chip ${std ? '' : 'active'}" data-rd="x">inny</button></div>
+    <div class="form"><label id="rf-km-l" style="display:${std ? 'none' : ''}">Dystans (km)<input id="rf-km" type="text" inputmode="decimal" placeholder="np. 7,5" value="${std ? '' : String(edit.dist / 1000).replace('.', ',')}"></label>
+    </div>
+    <div class="wiz-q">Cel (opcjonalnie) — wpisz czas albo tempo, drugie policzy się samo</div>
+    <div class="form"><label>Czas na mecie<input id="rf-tgt" type="text" inputmode="decimal" placeholder="np. 1:09:00"></label>
+    <label>Tempo /km<input id="rf-pace" type="text" inputmode="decimal" placeholder="np. 6:54"></label></div>
+    <div class="chips" id="rf-quick" style="margin-top:8px"></div>
+    <p class="hint" id="rf-live" style="margin-top:6px"></p>
     <p class="hint" id="rf-hint"></p>
     <div class="actions"><button class="btn ghost" id="rf-x">Anuluj</button><button class="btn-sm" id="rf-ok">Zapisz</button></div>`, { sheet: true });
-  let dist = P.RACE_DISTS[0][0];
+  let dist = std ? std[0] : 'x', lead = edit?.target ? 'time' : 'pace';   // które pole wpisano ostatnio: przy zmianie dystansu zostaje ono, a drugie się przelicza
   const form = C.currentForm(acts());
-  const hint = () => { const d = dist === 'x' ? parseFloat((m.querySelector('#rf-km').value || '').replace(',', '.')) * 1000 : dist; const pr = form && d > 0 ? C.timeForVdot(form.vdot, d) : null; m.querySelector('#rf-hint').textContent = pr ? `Prognoza z Twojej formy: ok. ${C.fmtDur(pr)} (${C.fmtPace(pr / d * 1000)}/km). Realny cel to prognoza albo do 2–3% szybciej.` : ''; };
-  m.querySelectorAll('[data-rd]').forEach(b => b.onclick = () => { m.querySelectorAll('[data-rd]').forEach(x => x.classList.toggle('active', x === b)); dist = b.dataset.rd === 'x' ? 'x' : +b.dataset.rd; m.querySelector('#rf-km-l').style.display = dist === 'x' ? '' : 'none'; hint(); });
-  m.querySelector('#rf-km').oninput = hint; hint();
+  const $f = q => m.querySelector(q);
+  const curDist = () => dist === 'x' ? parseFloat(($f('#rf-km').value || '').replace(',', '.')) * 1000 : dist;
+  const live = () => {
+    const d = curDist(), t = parseTime($f('#rf-tgt').value), p = parsePace($f('#rf-pace').value);
+    $f('#rf-live').innerHTML = d > 0 && t && p ? `Cel: <b>${C.fmtDur(t)}</b> · <b>${C.fmtPace(p)}/km</b> · na bieżni ${C.kmh(p)} km/h${form ? ` · ${(() => { const pr = C.timeForVdot(form.vdot, d), x = (t / pr - 1) * 100; return x < -3 ? `o ${Math.abs(x).toFixed(1).replace('.', ',')}% szybciej niż prognoza — ambitnie` : x <= 1 ? 'realny cel' : 'bezpieczny cel'; })()}` : ''}` : '';
+  };
+  const fromTime = () => { const d = curDist(), t = parseTime($f('#rf-tgt').value); if (d > 0 && t) $f('#rf-pace').value = C.fmtPace(t / d * 1000); else if (!$f('#rf-tgt').value) $f('#rf-pace').value = ''; live(); };
+  const fromPace = () => { const d = curDist(), p = parsePace($f('#rf-pace').value); if (d > 0 && p) $f('#rf-tgt').value = C.fmtDur(Math.round(p * d / 1000)); else if (!$f('#rf-pace').value) $f('#rf-tgt').value = ''; live(); };
+  const hint = () => {
+    const d = curDist(), pr = form && d > 0 ? C.timeForVdot(form.vdot, d) : null;
+    $f('#rf-hint').textContent = pr ? `Prognoza z Twojej formy: ok. ${C.fmtDur(pr)} (${C.fmtPace(pr / d * 1000)}/km). Realny cel to prognoza albo do 2–3% szybciej.` : '';
+    $f('#rf-quick').innerHTML = pr ? [['prognoza', 1], ['−2%', 0.98], ['−3%', 0.97]].map(([l, f]) => `<button class="chip" data-q="${Math.round(pr * f)}">${l} · ${C.fmtDur(Math.round(pr * f))}</button>`).join('') : '';
+    $f('#rf-quick').querySelectorAll('[data-q]').forEach(b => b.onclick = () => { $f('#rf-tgt').value = C.fmtDur(+b.dataset.q); lead = 'time'; fromTime(); });
+    if (lead === 'pace' && $f('#rf-pace').value) fromPace(); else if ($f('#rf-tgt').value) fromTime(); else live();
+  };
+  $f('#rf-tgt').oninput = () => { lead = 'time'; fromTime(); };
+  $f('#rf-pace').oninput = () => { lead = 'pace'; fromPace(); };
+  m.querySelectorAll('[data-rd]').forEach(b => b.onclick = () => { m.querySelectorAll('[data-rd]').forEach(x => x.classList.toggle('active', x === b)); dist = b.dataset.rd === 'x' ? 'x' : +b.dataset.rd; $f('#rf-km-l').style.display = dist === 'x' ? '' : 'none'; hint(); });
+  if (edit?.target) $f('#rf-tgt').value = C.fmtDur(edit.target);
+  $f('#rf-km').oninput = hint; hint();
   m.querySelector('#rf-x').onclick = m.close;
   m.querySelector('#rf-ok').onclick = () => {
     const dv = m.querySelector('#rf-date').value; if (!dv) { toast('Podaj datę zawodów', true); return; }
     const [y, mo, d] = dv.split('-').map(Number), date = new Date(y, mo - 1, d).getTime();
     const dm = dist === 'x' ? Math.round(parseFloat((m.querySelector('#rf-km').value || '').replace(',', '.')) * 1000) : dist;
     if (!(dm >= 400 && dm <= 200000)) { toast('Podaj dystans', true); return; }
-    const tg = m.querySelector('#rf-tgt').value.trim(), tp = tg ? tg.split(':').map(Number) : null;
-    const target = tp && tp.every(Number.isFinite) ? (tp.length === 3 ? tp[0] * 3600 + tp[1] * 60 + tp[2] : tp.length === 2 ? tp[0] * 60 + tp[1] : null) : null;
-    db.races = [...(db.races || []), { id: 'r' + Date.now().toString(36), name: m.querySelector('#rf-name').value.trim(), date, dist: dm, target, updated: Date.now() }];
-    m.close(); changed(); renderView(); toast(activePlan() ? '🏁 Zawody dodane — plan dopasowany do startu' : '🏁 Zawody dodane');
+    const target = parseTime(m.querySelector('#rf-tgt').value) || null;
+    const rec = { id: edit?.id || 'r' + Date.now().toString(36), name: m.querySelector('#rf-name').value.trim(), date, dist: dm, target, updated: Date.now() };
+    db.races = [...(db.races || []).filter(x => x.id !== rec.id), rec];
+    m.close(); changed(); renderView(); toast(edit ? '🏁 Zawody zapisane' : activePlan() ? '🏁 Zawody dodane — plan dopasowany do startu' : '🏁 Zawody dodane');
   };
 }
 function renderView() {
