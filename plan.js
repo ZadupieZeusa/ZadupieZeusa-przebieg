@@ -2,8 +2,8 @@
 // Plan to kolejka treningów w ustalonej kolejności. Daty nie są zapisane na sztywno:
 // liczymy je za każdym razem od ostatniego wykonanego treningu, więc opuszczony dzień
 // nigdy nie przepada — trening przechodzi na najbliższy możliwy dzień, a reszta planu za nim.
-import { isRun, fmtDur, fmtPace, fmtKm, vdot as vdotOf, timeForVdot, currentForm, weekStart, kmh } from './core.js?v=20261122b';
-import { zonesFor, zoneTimes, TYPES, intensitySplit, paceAtHr, easyHrMax, countReps, efficiency } from './analysis.js?v=20261122b';
+import { isRun, fmtDur, fmtPace, fmtKm, vdot as vdotOf, timeForVdot, currentForm, weekStart, kmh } from './core.js?v=20261204a';
+import { zonesFor, zoneTimes, TYPES, intensitySplit, paceAtHr, easyHrMax, countReps, efficiency } from './analysis.js?v=20261204a';
 
 const DAY = 864e5;
 export const DAY_NAMES = ['niedziela', 'poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'sobota'];
@@ -53,6 +53,12 @@ export function planSessions(plan) {
 
 // opis treningu z tętnem liczonym z aktualnego progu
 export function sessionInfo(s, set, plan = null) {
+  const info = sessionInfoBase(s, set, plan);
+  if (s.raceAdj === 'pre') return { ...info, title: info.title + ' · przed zawodami', steps: ['Lżej przed zawodami — nogi mają być świeże.', ...info.steps] };
+  if (s.raceAdj === 'post') return { ...info, title: info.title + ' · po zawodach', steps: ['Spokojnie po zawodach — organizm się regeneruje, nie dokładaj tempa.', ...info.steps] };
+  return info;
+}
+function sessionInfoBase(s, set, plan = null) {
   const z = zonesFor(set.lthr);
   const easy = `${z[1].lo}–${z[1].hi}`, thr = `${z[3].lo}–${z[3].hi}`, z5 = `${z[4].lo}+`;
   const P = plan?.meta?.paces;
@@ -66,7 +72,9 @@ export function sessionInfo(s, set, plan = null) {
       steps: [`${s.min - s.work} min spokojnie, tętno ${easy} bpm${ep}.`, `Ostatnie ${s.work} min stopniowo szybciej, aż do strefy progu (${thr} bpm).`, 'Uczy kończyć mocno na zmęczonych nogach.'] };
     case 'intervals': return { title: `Interwały ${s.reps} × ${s.work} min`, tone: 'hard', short: `${s.reps}×${s.work} min szybko`,
       steps: ['15 min rozgrzewki + 3 przebieżki.', `${s.reps} × ${s.work} min szybko (tętno dochodzi do ${z5})${ip}, przerwa ${s.rest} min truchtu.`, '10 min schłodzenia.', 'Wszystkie odcinki w tym samym tempie — ostatni ma być równy pierwszemu.'] };
-    case 'race': return { title: `Sprawdzian: ${s.label}`, tone: 'hard', short: `${s.label} na czas`,
+    case 'race': if (s.raceId) return { title: `Zawody: ${s.name ? s.name + ' · ' : ''}${s.label}`, tone: 'hard', short: `start ${s.label}${s.target ? ' · cel ' + fmtDur(s.target) : ''}`,
+      steps: ['Rano lekkie, znane śniadanie 2–3 h przed startem. Nic nowego: ani jedzenia, ani butów, ani ubrań.', '15 min truchtu + 3 przebieżki ok. 20–30 min przed startem.', `Pierwszy km spokojnie${s.targetPace ? `, ok. ${fmtPace(s.targetPace)}/km (bieżnia ${kmh(s.targetPace)} km/h)` : ''} — nie daj się ponieść tłumowi. Przyspieszaj dopiero w drugiej połowie.`, 'Po biegu kilka minut marszu, picie, a przez kolejne dni spokojnie — plan sam to uwzględnia.'] };
+      return { title: `Sprawdzian: ${s.label}`, tone: 'hard', short: `${s.label} na czas`,
       steps: ['15 min rozgrzewki + 3 przebieżki.', `${s.label} równym, mocnym tempem${s.targetPace ? ` — cel ok. ${fmtPace(s.targetPace)}/km` : ''}. Pierwszy km nie szybciej niż średnio.`, 'Po biegu 2–3 dni luźno.'] };
     case 'easy': return { title: `Łatwy bieg ${s.min} min`, tone: 'easy', short: `${s.min} min spokojnie`,
       steps: [`${s.min} min spokojnie, tętno ${easy} bpm (strefa 2)${ep}.`, 'Jeśli tętno ucieka wyżej — zwolnij albo przejdź 1–2 min marszem. To normalne.'] };
@@ -128,9 +136,12 @@ export function scoreSession(s, run, set) {
 
   // 2. czas / dystans
   if (k === 'race' || k === 'test') {
-    const dist = s.dist || 5000, label = s.label || '5 km', best = run.bests?.[dist];
-    add('vol', 'Dystans', 30, best ? 1 : run.distance / dist, label, best ? `${label} w ${fmtDur(best)}` : `${(run.distance / 1000).toFixed(2).replace('.', ',')} km`,
-      best ? null : `Przebiegnij cały dystans ${label} — inaczej nie ma porównania z celem.`);
+    const dist = s.dist || 5000, label = s.label || '5 km';
+    // wynik: najlepszy odcinek o tym dystansie, a dla nietypowego dystansu — czas całego biegu (trasa zawodów bywa trochę dłuższa)
+    const best = run.bests?.[dist] || (run.distance >= dist * 0.97 ? run.timer : null);
+    const tgt = s.target, miss = best && tgt ? best - tgt : null;
+    add('vol', 'Dystans', 30, best ? 1 : run.distance / dist, tgt ? `${label}, cel ${fmtDur(tgt)}` : label, best ? `${label} w ${fmtDur(best)}${miss != null ? (miss <= 0 ? ` — cel o ${fmtDur(-miss)} szybciej` : ` — ${fmtDur(miss)} za celem`) : ''}` : `${(run.distance / 1000).toFixed(2).replace('.', ',')} km`,
+      !best ? `Przebiegnij cały dystans ${label} — inaczej nie ma porównania z celem.` : miss != null && miss > tgt * 0.03 ? `Do celu zabrakło ${fmtDur(miss)}. Sprawdź w międzyczasach, czy nie było za szybkiego początku — i ustaw cel na kolejny start według prognozy z zakładki Postęp.` : null);
   } else {
     const r = mins / s.min;
     add('vol', 'Czas', 30, r < 0.85 ? (r - 0.45) / 0.4 : r <= 1.5 ? 1 : Math.max(0.7, 1 - (r - 1.5) * 0.6), `${s.min} min`, `${Math.round(mins)} min`,
@@ -142,10 +153,10 @@ export function scoreSession(s, run, set) {
     const sg = stridesOf(run);
     const det = sg ? sg.length : countReps(run);
     const avgDur = sg && sg.length ? Math.round(sg.reduce((a, x) => a + x[1], 0) / sg.length) : null;
-    add('str', 'Przebieżki', 20, det >= s.reps ? 1 : det > 0 ? det / s.reps : sg ? 0 : 0.5, `${s.reps} × 20 s`, det ? `${det} × ${avgDur ? 'śr. ' + avgDur + ' s' : 'zryw'}` : sg ? 'brak' : 'niewidoczne w danych',
+    add('str', 'Przebieżki', 20, det >= s.reps ? 1 : det > 0 ? det / s.reps : sg ? 0 : 0.5, `${s.reps} × 20 s`, det ? `${det} × ${avgDur ? 'śr. ' + avgDur + ' s' : 'zryw'}${sg?.fromCadence ? ' (z kadencji)' : ''}` : sg ? 'brak' : 'niewidoczne w danych',
       det === 0 ? 'Nie widać przebieżek — każda ma być wyraźnie szybsza od biegu (luźny, szybki krok przez 20 s).' : det < s.reps ? `Wykryłem ${det} z ${s.reps} przebieżek — zrób wszystkie, to one uczą szybszego kroku.` : null);
   } else if (['quality', 'intervals', 'fartlek'].includes(k) && s.reps > 1) {
-    const det = Math.max(countReps(run), run.surges ? run.surges.filter(x => x[1] >= Math.min(45, s.work * 30)).length : 0);
+    const det = Math.max(countReps(run), run.surges ? run.surges.filter(x => x[1] >= Math.min(45, s.work * 30)).length : 0, run.cadSurges ? run.cadSurges.filter(x => x[1] >= Math.min(45, s.work * 30)).length : 0);
     add('str', 'Odcinki', 20, det >= s.reps ? (det > s.reps + 2 ? 0.8 : 1) : det / s.reps, `${s.reps} × ${s.work} min`, `wykryto ${det}`,
       det < s.reps ? `Wykryłem ${det} z ${s.reps} odcinków — każdy odcinek wyraźnie szybciej, przerwa w truchcie.` : null);
   } else if (k === 'tempo' || k === 'quality') {
@@ -189,12 +200,14 @@ export function scoreSession(s, run, set) {
   const weak = parts.filter(p => p.tip && p.score < 0.9).sort((a, b) => (a.score - b.score) || (b.w - a.w))[0];
   const praise = { easy: 'Spokojnie i równo — dokładnie tak buduje się bazę.', long: 'Długi bieg zrobiony jak trzeba: spokojnie i do końca.', strides: 'Spokojny bieg z przebieżkami — nogi uczą się szybszego kroku bez zmęczenia.',
     tempo: 'Próg trzymany równo — to podnosi tempo, które utrzymasz długo.', quality: 'Odcinki progowe zrobione równo — świetna robota.', intervals: 'Interwały zrobione zgodnie z planem — szybkość rośnie.',
-    fartlek: 'Zabawa tempem zrobiona jak trzeba.', progression: 'Ładnie narastający bieg — mocna końcówka na zmęczonych nogach.', race: 'Sprawdzian pobiegnięty mądrze.', test: 'Sprawdzian pobiegnięty mądrze.' }[k] || 'Zgodnie z planem.';
+    fartlek: 'Zabawa tempem zrobiona jak trzeba.', progression: 'Ładnie narastający bieg — mocna końcówka na zmęczonych nogach.', race: s.raceId ? 'Start pobiegnięty mądrze — gratulacje!' : 'Sprawdzian pobiegnięty mądrze.', test: 'Sprawdzian pobiegnięty mądrze.' }[k] || 'Zgodnie z planem.';
   const tip = weak ? weak.tip : praise;
   return { ok: pct >= 70, pct, verdict, tip, parts, label: `${pct}% · ${verdict}` };
 }
 // przebieżki: krótkie zrywy (do 45 s), bez wolniejszego finiszu
 export function stridesOf(run) {
+  // bieżnia: przebieżki z kadencji (prędkość z zegarka na bieżni jest prawie stała)
+  if (run.cadSurges && (!run.surges || !run.surges.filter(x => x[1] <= 45).length)) { const c = run.cadSurges; c.fromCadence = true; return c; }
   let sg = run.surges ? run.surges.filter(x => x[1] <= 45) : null;
   if (sg && sg.length) { const vmax = Math.max(...sg.map(x => x[2])); sg = sg.filter(x => x[2] >= vmax * 0.85); }
   return sg;
@@ -216,8 +229,39 @@ export function datedSessions(plan) {
     return { ...s, planned: addDays(mon, (s.week - 1) * 7 + offsetOf(day)) };
   }).filter(s => s.planned >= startDay);
 }
+// ── ZAWODY ── lista startów (z bazy, ustawiana przez aplikację). Start zastępuje trening z tego dnia albo dochodzi jako dodatkowy;
+// 1–2 dni przed są lżej, a po starcie kilka dni spokojnie (dłużej po dłuższym dystansie).
+let RACES = [];
+export const setRaces = r => { RACES = (r || []).filter(x => x && x.date); };
+export const raceList = () => RACES.slice().sort((a, b) => a.date - b.date);
+export const RACE_DISTS = [[5000, '5 km'], [10000, '10 km'], [21097.5, 'półmaraton'], [42195, 'maraton']];
+export const raceDistLabel = m => (RACE_DISTS.find(([d]) => Math.abs(d - m) < 1) || [0, `${String(Math.round(m / 100) / 10).replace('.', ',')} km`])[1];
+const HARD = new Set(['quality', 'intervals', 'tempo', 'fartlek', 'progression', 'test', 'race']);
+function applyRaces(list, plan) {
+  if (!RACES.length || !list.length) return list;
+  const mon = mondayOf(plan.start), startDay = dayStart(plan.start), end = addDays(Math.max(...list.map(s => s.planned)), 7);
+  const vd = plan.meta?.vdNow || plan.meta?.vdWork || null;
+  for (const r of RACES) {
+    const D = dayStart(r.date);
+    if (D < startDay || D > end) continue;
+    const est = r.target || (vd ? timeForVdot(vd, r.dist) : r.dist / 1000 * 420);
+    const rs = { kind: 'race', dist: r.dist, label: raceDistLabel(r.dist), name: r.name || '', raceId: r.id, targetPace: r.target ? r.target / r.dist * 1000 : null, target: r.target || null, min: Math.round(est / 60) + 25, raceAdj: null };
+    const same = list.find(s => s.planned === D && !s.raceId);
+    if (same) Object.assign(same, rs, { replaced: same.kind });
+    else list.push({ id: 'race-' + r.id, week: Math.floor((D - mon) / (7 * DAY)) + 1, planned: D, ...rs });
+    const recover = r.dist >= 40000 ? 10 : r.dist >= 20000 ? 6 : r.dist >= 9000 ? 3 : 2;
+    for (const s of list) {
+      if (s.raceId) continue;
+      const dd = Math.round((s.planned - D) / DAY);
+      if (dd === -1) Object.assign(s, { kind: 'strides', min: 20, reps: 3, raceAdj: 'pre' });
+      else if (dd === -2 && (HARD.has(s.kind) || s.kind === 'long')) Object.assign(s, { kind: 'easy', min: Math.min(s.min || 30, 30), raceAdj: 'pre' });
+      else if (dd >= 1 && dd <= recover && (HARD.has(s.kind) || s.kind === 'long' || (s.min || 0) > 40)) Object.assign(s, { kind: 'easy', min: Math.min(s.min || 30, dd <= 2 ? 25 : 35), raceAdj: 'post' });
+    }
+  }
+  return list.sort((a, b) => a.planned - b.planned);
+}
 export function planSchedule(plan, acts, set, now = Date.now()) {
-  const list = datedSessions(plan);
+  const list = applyRaces(datedSessions(plan), plan);
   const marks = plan.marks || {}, moves = plan.moves || {};
   const today = dayStart(now);
   list.forEach((s, i) => {
@@ -554,7 +598,7 @@ export function sessionDebrief(ses, run, st, set, plan) {
   // co wyszło
   const rMin = run.timer / 60 / ses.min;
   if (!['race', 'test'].includes(k) && rMin > 1.1 && rMin <= 1.5) good.push(`Pobiegłeś dłużej niż plan (${Math.round(run.timer / 60)} zamiast ${ses.min} min) — to w porządku. Przy dłuższej trasie pilnuj tylko, żeby tętno zostało w spokojnej strefie.`);
-  for (const p of c.parts) if (p.score >= 0.9) good.push(p.key === 'str' && k === 'strides' ? `Przebieżki zrobiłeś dobrze: ${p.done.replace('×', 'zrywy po').replace('śr.', 'średnio')}.`
+  for (const p of c.parts) if (p.score >= 0.9) good.push(p.key === 'str' && k === 'strides' ? (/kadencji/.test(p.done) ? `Przebieżki zrobiłeś dobrze: ${p.done.replace(' (z kadencji)', '').replace(/^(\d+) × /, (m, n) => `${n} ${n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'zrywy' : 'zrywów'} po `).replace('śr.', 'średnio')} (widać je na kadencji).` : `Przebieżki zrobiłeś dobrze: ${p.done.replace(' (z kadencji)', '').replace(/^(\d+) × /, (m, n) => `${n} ${n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'zrywy' : 'zrywów'} po `).replace('śr.', 'średnio')}.`)
     : p.key === 'vol' ? (run.timer / 60 / ses.min > 1.1 ? null : `Czas się zgadza: ${p.done} przy planie ${p.plan}.`) : p.key === 'day' ? 'Trening w zaplanowanym dniu.' : p.key === 'int' ? `Intensywność zgodna z planem (${p.done}).` : `${p.label}: ${p.done}.`);
   for (let i = good.length - 1; i >= 0; i--) if (!good[i]) good.splice(i, 1);
 

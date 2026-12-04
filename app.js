@@ -1,8 +1,8 @@
 // Przebieg — interfejs, synchronizacja z Dyskiem Google, import, widoki.
-const APP_VER = '20261122b';
-import * as C from './core.js?v=20261122b';
-import * as A from './analysis.js?v=20261122b';
-import * as P from './plan.js?v=20261122b';
+const APP_VER = '20261204a';
+import * as C from './core.js?v=20261204a';
+import * as A from './analysis.js?v=20261204a';
+import * as P from './plan.js?v=20261204a';
 
 // ══ KONFIGURACJA ════════════════════════════════════════════════════════════
 // Ten sam klient OAuth co FotoPlaner (autoryzowany adres: zadupiezeusa.github.io).
@@ -54,10 +54,10 @@ const VIEWS = [
 let db = emptyDb();
 let view = 'home', listFilter = 'run', listMode = 'run', progressTab = 'condition', bodyMetric = 'weight', techMetric = 'cadence', openRoute = null;
 let pendingFiles = null;
-function emptyDb() { return { version: 2, activities: [], deleted: [], body: [], bodyDeleted: [], settings: { ...A.DEFAULT_SETTINGS, updated: 0 }, plan: null, savedAt: 0 }; }
+function emptyDb() { return { version: 2, activities: [], deleted: [], body: [], bodyDeleted: [], races: [], racesDeleted: [], settings: { ...A.DEFAULT_SETTINGS, updated: 0 }, plan: null, savedAt: 0 }; }
 function normalizeDb(d) {
   const e = emptyDb();
-  return { ...e, ...d, body: d.body || [], bodyDeleted: d.bodyDeleted || [], settings: { ...A.DEFAULT_SETTINGS, ...(d.settings || {}) } };
+  return { ...e, ...d, body: d.body || [], bodyDeleted: d.bodyDeleted || [], races: d.races || [], racesDeleted: d.racesDeleted || [], settings: { ...A.DEFAULT_SETTINGS, ...(d.settings || {}) } };
 }
 const acts = () => db.activities;
 const S = () => db.settings;
@@ -289,7 +289,10 @@ function mergeDb(a, b) {
   a = normalizeDb(a); b = normalizeDb(b);
   const deleted = new Set([...a.deleted, ...b.deleted]);
   const bDel = new Set([...a.bodyDeleted, ...b.bodyDeleted]);
+  const rDel = new Set([...a.racesDeleted, ...b.racesDeleted]);
   return {
+    races: mergeList(a.races, b.races, rDel).sort((x, y) => x.date - y.date),
+    racesDeleted: [...rDel],
     version: 2,
     activities: mergeList(a.activities, b.activities, deleted).sort((x, y) => y.start - x.start),
     deleted: [...deleted],
@@ -300,7 +303,7 @@ function mergeDb(a, b) {
     savedAt: Math.max(a.savedAt || 0, b.savedAt || 0),
   };
 }
-const sig = d => { d = normalizeDb(d); return JSON.stringify([d.activities.map(a => a.id + ':' + (a.updated || 0)).sort(), [...d.deleted].sort(), d.body.map(x => x.id + ':' + (x.updated || 0)).sort(), [...d.bodyDeleted].sort(), d.settings.updated || 0, d.plan?.updated || 0]); };
+const sig = d => { d = normalizeDb(d); return JSON.stringify([d.activities.map(a => a.id + ':' + (a.updated || 0)).sort(), [...d.deleted].sort(), d.body.map(x => x.id + ':' + (x.updated || 0)).sort(), [...d.bodyDeleted].sort(), d.races.map(x => x.id + ':' + (x.updated || 0)).sort(), [...d.racesDeleted].sort(), d.settings.updated || 0, d.plan?.updated || 0]); };
 let syncing = null;
 async function sync({ quiet = true } = {}) {
   if (syncing) return syncing;
@@ -330,7 +333,7 @@ async function sync({ quiet = true } = {}) {
 
 // ══ IMPORT ══════════════════════════════════════════════════════════════════
 let vendor;
-const getVendor = async () => vendor ||= await import('./vendor.js?v=20261122b');
+const getVendor = async () => vendor ||= await import('./vendor.js?v=20261204a');
 async function expandFiles(fileList) {
   const V = await getVendor();
   const out = [];
@@ -463,7 +466,7 @@ async function getStreams(a) {
   if ((a.engine || 0) < C.ENGINE_VERSION) { rebuildFrom(a, built.summary); a.updated = Date.now(); changed(); }
   return scaleStreams(a, s);
 }
-const keepFields = a => ({ id: a.id, fileId: a.fileId, fileName: a.fileName, title: a.title, note: a.note, weather: a.weather, shoe: a.shoe, kind: a.kind, surface: a.surface, tmDist: a.tmDist, tmIncline: a.tmIncline, tmOk: a.tmOk });
+const keepFields = a => ({ id: a.id, fileId: a.fileId, fileName: a.fileName, title: a.title, note: a.note, weather: a.weather, shoe: a.shoe, kind: a.kind, surface: a.surface, tmDist: a.tmDist, tmIncline: a.tmIncline, tmOk: a.tmOk, isRace: a.isRace });
 // nowe podsumowanie z pliku + ponowna korekta dystansu z bieżni
 function rebuildFrom(a, summary, extra = {}) { const k = keepFields(a); delete a.raw; delete a.tmFactor; Object.assign(a, summary, k, extra); C.applyTreadmill(a); }
 async function recomputeAll() {
@@ -743,7 +746,7 @@ async function openDetail(id) {
   html += `<div class="sec">Jak było?</div><div class="card" id="note-slot"></div>`;
   if (run) html += `<div class="sec">Buty</div><div class="card pad" id="shoe-slot"></div>`;
   if (run) html += treadmillHtml(a);
-  html += `<div style="display:flex;gap:8px;margin-top:22px;flex-wrap:wrap"><button class="btn" id="d-rename">✎ Zmień nazwę</button>${run ? `<button class="btn" id="d-surf">${C.isTreadmill(a) ? 'To był bieg w plenerze' : 'To był bieg na bieżni'}</button>` : '<button class="btn" id="d-kind">To trening siłowy</button>'}<button class="btn danger" id="d-del">Usuń trening</button></div>`;
+  html += `<div style="display:flex;gap:8px;margin-top:22px;flex-wrap:wrap"><button class="btn" id="d-rename">✎ Zmień nazwę</button>${run ? `<button class="btn" id="d-race">${a.isRace ? 'To nie były zawody' : '🏁 To były zawody'}</button><button class="btn" id="d-surf">${C.isTreadmill(a) ? 'To był bieg w plenerze' : 'To był bieg na bieżni'}</button>` : '<button class="btn" id="d-kind">To trening siłowy</button>'}<button class="btn danger" id="d-del">Usuń trening</button></div>`;
   $('#detail-inner').innerHTML = html;
   renderReport(); renderNote(); renderShoePick();
   $('#d-kind')?.addEventListener('click', () => { a.kind = 'strength'; a.updated = Date.now(); changed(); openDetail(a.id); renderView(); });
@@ -751,6 +754,11 @@ async function openDetail(id) {
     a.surface = C.isTreadmill(a) ? 'outdoor' : 'treadmill';
     if (a.surface === 'outdoor') { a.tmDist = null; a.tmIncline = null; C.applyTreadmill(a); }
     a.updated = Date.now(); typesDirty = true; changed(); openDetail(a.id); renderView();
+  });
+  $('#d-race')?.addEventListener('click', () => {
+    if (!a.isRace) { const n = prompt('Nazwa zawodów (opcjonalnie):', a.title || ''); if (n == null) return; a.isRace = true; if (n.trim()) a.title = n.trim(); }
+    else a.isRace = false;
+    a.updated = Date.now(); typesDirty = true; changed(); toast(a.isRace ? '🏁 Oznaczono jako zawody' : 'Zwykły bieg'); openDetail(a.id); renderView();
   });
   $('#tm-ok')?.addEventListener('click', () => { a.surface = 'treadmill'; a.tmOk = true; a.updated = Date.now(); typesDirty = true; changed(); toast('✓ Dystans potwierdzony — bieg liczy się do rekordów i formy'); openDetail(a.id); renderView(); });
   $('#tm-save')?.addEventListener('click', () => {
@@ -1135,7 +1143,8 @@ function renderRecords(el) {
   const runs = acts().filter(C.isRun);
   const tables = C.recordTables(acts(), 10);
   const form = C.currentForm(acts());
-  let html = `<div class="sec">Prognoza na zawody</div>`;
+  let html = racesHtml(true);
+  html += `<div class="sec">Prognoza na zawody</div>`;
   if (form) {
     html += `<div class="card pad"><div class="form-top"><div class="vd num">${dec1(form.vdot)}<small>VDOT</small></div><div class="muted small">z: ${esc(form.label)} w ${C.fmtDur(form.time)} (${fmtDate(form.start)})</div></div>
       <div class="predict">${form.predict.map(p => `<div><div class="l">${{ 5000: '5 km', 10000: '10 km', 21097.5: 'Półmaraton', 42195: 'Maraton' }[p.m]}</div><div class="v num">${C.fmtDur(p.time)}</div><div class="p num">${C.fmtPace(p.time / p.m * 1000)} /km</div></div>`).join('')}</div>
@@ -1164,6 +1173,7 @@ function renderRecords(el) {
     <div class="card pad stat"><div class="lbl">Wszystkie biegi</div><div class="val num">${Math.round(runs.reduce((s, a) => s + a.distance, 0) / 1000)}<small>km</small></div><div class="sub">${runs.length} ${plural(runs.length, 'bieg', 'biegi', 'biegów')}</div></div>
   </div>`;
   el.innerHTML = html;
+  bindRaces(el);
   el.querySelectorAll('.rec-row[data-m] .rec-head').forEach(h => h.onclick = () => { const m = Number(h.parentElement.dataset.m); openRec.has(m) ? openRec.delete(m) : openRec.add(m); renderProgress(); });
   el.querySelectorAll('[data-id]').forEach(x => x.onclick = e => { e.stopPropagation(); openDetail(x.dataset.id); });
   el.querySelectorAll('canvas[data-prog]').forEach(cv => {
@@ -1421,7 +1431,7 @@ function renderPlan() {
     <div class="progress" style="height:8px"><i style="width:${pctDone}%"></i></div>
     <div class="muted small" style="margin-top:8px">Zrobione ${sch.done} z ${sch.total}${missedN ? ` · przepadło ${missedN}` : ''} · tydzień ${Math.min(sch.week, P.planWeeks(db.plan))} z ${P.planWeeks(db.plan)}</div>
     ${prog.exec != null ? `<div class="plan-exec">${ringSvg(prog.exec, 56)}<div><b>Realizacja planu</b><div class="muted small">${prog.quality != null ? `średnia ocena wykonania ${prog.quality}%` : ''}${prog.missed ? ` · opuszczone ${prog.missed} (liczą się jako 0%)` : ''}</div><div class="small" style="margin-top:4px;line-height:1.45">${esc(prog.note)}</div></div></div>` : ''}${planMetaHtml(db.plan)}</div>
-    <div class="sec">Najbliższy trening</div>${todayCardHtml(false)}`;
+    ${racesHtml(false)}<div class="sec">Najbliższy trening</div>${todayCardHtml(false)}`;
   const upcoming = sch.open.slice(1, 8);
   if (upcoming.length) html += `<div class="sec">Kolejne</div><div class="card">${upcoming.map(x => { const i = P.sessionInfo(x, s, db.plan); return `<details class="pl-row"><summary><span class="pl-date">${esc(relDay(x.date))}</span><span class="pill ${i.tone}"><i></i>${esc(i.short)}</span><span class="pl-t">${esc(i.title)}</span></summary><ul class="steps">${i.steps.map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>`; }).join('')}</div>`;
   const done = sch.sessions.filter(x => ['done', 'skipped', 'missed'].includes(x.status)).sort((a, b) => (b.at || b.planned) - (a.at || a.planned));
@@ -1430,6 +1440,7 @@ function renderPlan() {
     <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn" id="pl-chdays">Zmień dni</button><button class="btn" id="pl-days">Dopasuj plan</button><button class="btn danger" id="pl-del">Zakończ plan</button></div></div>`;
   el.innerHTML = html;
   bindTodayCard(el);
+  bindRaces(el);
   el.querySelectorAll('.pl-row.done[data-id]').forEach(r => r.onclick = () => openDetail(r.dataset.id));
   $('#pl-days').onclick = () => planWizard(null);
   $('#pl-chdays').onclick = changeDaysForm;
@@ -1439,6 +1450,8 @@ function renderPlan() {
 function homeExtrasHtml(now) {
   const s = S();
   let html = '';
+  const nr = (db.races || []).filter(r => r.date >= P.dayStart(now)).sort((a, b) => a.date - b.date)[0];
+  if (nr) { const dd = Math.round((nr.date - P.dayStart(now)) / 864e5); if (dd <= 21) html += `<div class="card pad race-cd" style="margin-top:10px"><b>🏁 ${dd === 0 ? 'Dziś zawody' : dd === 1 ? 'Jutro zawody' : `Zawody za ${dd} dni`}: ${esc(nr.name || P.raceDistLabel(nr.dist))}</b><div class="muted small">${esc(P.raceDistLabel(nr.dist))}${nr.target ? ` · cel ${C.fmtDur(nr.target)} (${C.fmtPace(nr.target / nr.dist * 1000)}/km)` : ''}${activePlan() ? ' · plan przed i po starcie jest już lżejszy' : ''}</div></div>`; }
   const lt = A.estimateThreshold(acts(), s, now);
   if (lt) html += `<div class="card pad notice" style="margin-top:10px"><b>📈 Twój próg mógł wzrosnąć do ${lt.lthr} bpm</b>
     <p class="muted small" style="margin-top:4px;line-height:1.5">W biegu z ${fmtDate(lt.start)} trzymałeś równe ${lt.lthr} bpm przez 20 minut (tempo ${C.fmtPace(lt.pace)}/km). Teraz masz ustawione ${s.lthr}. Sprawdź też w Zepp, co pokazuje zegarek.</p>
@@ -1880,6 +1893,68 @@ function renderCalc() {
   dist.oninput = out; time.oninput = out;
   if (!speed.value) pace.oninput(); else out();
 }
+// ── ZAWODY: lista startów, dodawanie i wyniki ──
+function raceResult(r) {
+  // bieg z dnia zawodów: ręcznie oznaczony jako zawody albo zaliczający start z planu, a w ostateczności najdłuższy bieg tego dnia
+  const day = acts().filter(a => C.isRun(a) && P.dayStart(a.start) === P.dayStart(r.date));
+  if (!day.length) return null;
+  return day.find(a => a.isRace) || day.find(a => A.plannedType(a) === 'race') || day.sort((a, b) => b.distance - a.distance)[0];
+}
+function racesHtml(withPast) {
+  const today = P.dayStart(Date.now()), all = (db.races || []).slice().sort((a, b) => a.date - b.date);
+  const up = all.filter(r => r.date >= today), past = withPast ? all.filter(r => r.date < today).reverse() : [];
+  const manual = withPast ? acts().filter(a => C.isRun(a) && a.isRace && !all.some(r => P.dayStart(r.date) === P.dayStart(a.start))) : [];
+  let h = `<div class="sec" style="display:flex;justify-content:space-between;align-items:center">Zawody<button class="btn-sm" data-race-add>+ Dodaj zawody</button></div>`;
+  if (!up.length && !past.length && !manual.length) return h + `<div class="card pad muted small" style="line-height:1.5">Dodaj start z datą i dystansem — plan zrobi z tego dnia zawody, ulży dwóm dniom przed i da spokojne dni po starcie. Bieg z zawodów możesz też oznaczyć w treningu przyciskiem „🏁 To były zawody”.</div>`;
+  h += `<div class="card">`;
+  for (const r of up) {
+    const dd = Math.round((r.date - today) / 864e5);
+    h += `<div class="race-row"><div class="race-d"><b>${fmtDateShort(r.date)}</b><small>${dd === 0 ? 'dziś' : dd === 1 ? 'jutro' : `za ${dd} dni`}</small></div><div class="race-t"><b>${esc(r.name || 'Zawody')}</b><small>${esc(P.raceDistLabel(r.dist))}${r.target ? ` · cel ${C.fmtDur(r.target)} · ${C.fmtPace(r.target / r.dist * 1000)}/km` : ''}</small></div><button class="race-x" data-race-del="${r.id}" title="Usuń">✕</button></div>`;
+  }
+  const rows = [...past.map(r => ({ r, a: raceResult(r) })), ...manual.map(a => ({ r: null, a }))].sort((x, y) => (y.a?.start || y.r.date) - (x.a?.start || x.r.date));
+  for (const { r, a } of rows) {
+    const dist = r?.dist || a.distance, t = a ? (a.bests?.[dist] || (a.distance >= dist * 0.97 ? a.timer : null)) : null;
+    const diff = t && r?.target ? t - r.target : null;
+    h += `<div class="race-row past" ${a ? `data-id="${a.id}"` : ''}><div class="race-d"><b>${fmtDateShort(a?.start || r.date)}</b><small>🏁</small></div><div class="race-t"><b>${esc(r?.name || (a && activityTitle(a)) || 'Zawody')}</b><small>${esc(P.raceDistLabel(dist))}${t ? ` · <b class="num">${C.fmtDur(t)}</b> · ${C.fmtPace(t / dist * 1000)}/km` : a ? '' : ' · brak biegu z tego dnia'}${diff != null ? (diff <= 0 ? ` · cel o ${C.fmtDur(-diff)} szybciej ✓` : ` · ${C.fmtDur(diff)} za celem`) : ''}</small></div>${r ? `<button class="race-x" data-race-del="${r.id}" title="Usuń">✕</button>` : ''}</div>`;
+  }
+  return h + `</div>`;
+}
+function bindRaces(el) {
+  el.querySelectorAll('[data-race-add]').forEach(b => b.onclick = raceForm);
+  el.querySelectorAll('[data-race-del]').forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    const r = db.races.find(x => x.id === b.dataset.raceDel); if (!r || !confirm(`Usunąć zawody „${r.name || P.raceDistLabel(r.dist)}”? Plan wróci do zwykłych treningów.`)) return;
+    db.races = db.races.filter(x => x.id !== r.id); db.racesDeleted = [...(db.racesDeleted || []), r.id]; changed(); renderView();
+  });
+}
+function raceForm() {
+  const iso = d => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+  const nextSun = P.dayStart(Date.now()) + ((7 - new Date(Date.now()).getDay()) % 7) * 864e5;
+  const m = modal(`<h3>Dodaj zawody</h3>
+    <div class="form"><label>Nazwa<input id="rf-name" type="text" placeholder="np. Bieg Mikołajkowy"></label>
+    <label>Data<input id="rf-date" type="date" value="${iso(nextSun)}"></label></div>
+    <div class="wiz-q">Dystans</div><div class="chips">${P.RACE_DISTS.map(([d, l], i) => `<button class="chip ${i === 0 ? 'active' : ''}" data-rd="${d}">${l}</button>`).join('')}<button class="chip" data-rd="x">inny</button></div>
+    <div class="form"><label id="rf-km-l" style="display:none">Dystans (km)<input id="rf-km" type="text" inputmode="decimal" placeholder="np. 7,5"></label>
+    <label>Cel (opcjonalnie, h:mm:ss albo mm:ss)<input id="rf-tgt" type="text" inputmode="decimal" placeholder="np. 32:30"></label></div>
+    <p class="hint" id="rf-hint"></p>
+    <div class="actions"><button class="btn ghost" id="rf-x">Anuluj</button><button class="btn-sm" id="rf-ok">Zapisz</button></div>`, { sheet: true });
+  let dist = P.RACE_DISTS[0][0];
+  const form = C.currentForm(acts());
+  const hint = () => { const d = dist === 'x' ? parseFloat((m.querySelector('#rf-km').value || '').replace(',', '.')) * 1000 : dist; const pr = form && d > 0 ? C.timeForVdot(form.vdot, d) : null; m.querySelector('#rf-hint').textContent = pr ? `Prognoza z Twojej formy: ok. ${C.fmtDur(pr)} (${C.fmtPace(pr / d * 1000)}/km). Realny cel to prognoza albo do 2–3% szybciej.` : ''; };
+  m.querySelectorAll('[data-rd]').forEach(b => b.onclick = () => { m.querySelectorAll('[data-rd]').forEach(x => x.classList.toggle('active', x === b)); dist = b.dataset.rd === 'x' ? 'x' : +b.dataset.rd; m.querySelector('#rf-km-l').style.display = dist === 'x' ? '' : 'none'; hint(); });
+  m.querySelector('#rf-km').oninput = hint; hint();
+  m.querySelector('#rf-x').onclick = m.close;
+  m.querySelector('#rf-ok').onclick = () => {
+    const dv = m.querySelector('#rf-date').value; if (!dv) { toast('Podaj datę zawodów', true); return; }
+    const [y, mo, d] = dv.split('-').map(Number), date = new Date(y, mo - 1, d).getTime();
+    const dm = dist === 'x' ? Math.round(parseFloat((m.querySelector('#rf-km').value || '').replace(',', '.')) * 1000) : dist;
+    if (!(dm >= 400 && dm <= 200000)) { toast('Podaj dystans', true); return; }
+    const tg = m.querySelector('#rf-tgt').value.trim(), tp = tg ? tg.split(':').map(Number) : null;
+    const target = tp && tp.every(Number.isFinite) ? (tp.length === 3 ? tp[0] * 3600 + tp[1] * 60 + tp[2] : tp.length === 2 ? tp[0] * 60 + tp[1] : null) : null;
+    db.races = [...(db.races || []), { id: 'r' + Date.now().toString(36), name: m.querySelector('#rf-name').value.trim(), date, dist: dm, target, updated: Date.now() }];
+    m.close(); changed(); renderView(); toast(activePlan() ? '🏁 Zawody dodane — plan dopasowany do startu' : '🏁 Zawody dodane');
+  };
+}
 function renderView() {
   syncPlanTypes();
   if (view !== 'progress' && view !== 'body') killCharts();
@@ -1887,6 +1962,7 @@ function renderView() {
 }
 // typy biegów wg planu — porównania i „tempo przy tętnie” liczą bieg tym, czym miał być
 function syncPlanTypes() {
+  P.setRaces(db.races);
   try {
     if (!activePlan()) { A.setPlanTypes(null); return; }
     const m = new Map();
@@ -1923,7 +1999,8 @@ document.addEventListener('visibilitychange', () => {
   if (local?.activities) db = normalizeDb(local);
   setView('home');
   updateSync();
-  if (location.hash.startsWith('#t=')) openDetail(location.hash.slice(3));
+  // start zawsze od Pulpitu: adres z otwartym treningiem (#t=…) zostaje np. w zakładce przeglądarki albo skrócie na ekranie
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   if (localStorage.getItem(LS('connected'))) sync();
 })();
 

@@ -1,7 +1,7 @@
 // Przebieg — rdzeń: odczyt FIT i wszystkie obliczenia biegowe.
 // Bez DOM i bez sieci, żeby dało się to testować i przeliczać w dowolnym miejscu.
 
-export const ENGINE_VERSION = 5; // podbij, gdy zmienia się sposób liczenia → aplikacja zaproponuje przeliczenie
+export const ENGINE_VERSION = 6; // podbij, gdy zmienia się sposób liczenia → aplikacja zaproponuje przeliczenie
 
 // Dystanse, dla których szukamy najlepszych odcinków (w metrach)
 export const BEST_DISTANCES = [
@@ -356,6 +356,8 @@ export function buildActivity(parsed, extra = {}) {
   }
   // zrywy (przebieżki, odcinki): z pełnej rozdzielczości, nie z minut
   const surges = run ? detectSurges(d, tt) : [];
+  // bieżnia: prędkość z zegarka jest prawie stała, ale kadencja wyraźnie rośnie na przyspieszeniach
+  const cadSurges = run && indoor ? detectCadSurges(P.cad, tt) : [];
   // średnie dynamiki biegu z minut ruchu (bez postojów i marszu)
   let tech = null;
   if (run) {
@@ -389,7 +391,7 @@ export function buildActivity(parsed, extra = {}) {
     splits,
     route,
     hrHist,
-    mins, surges,
+    mins, surges, ...(indoor ? { cadSurges } : {}),
     startPos,
     tech,
     te: Number.isFinite(S.te) ? Math.round(S.te * 10) / 10 : null,
@@ -452,6 +454,29 @@ export function detectSurges(d, tt) {
   };
   for (let i = 0; i < n; i++) {
     if (v[i] >= thr) { if (s0 < 0) s0 = i; last = i; }
+    else if (s0 >= 0 && tt[i] - tt[last] > 3) close();
+  }
+  close();
+  return out;
+}
+
+// Zrywy z kadencji (bieżnia): min. 10 s z kadencją wyraźnie powyżej typowej dla biegu (≥ mediana + 2 kroki/min na nogę).
+// Zegarek wygładza kadencję, więc zryw w danych trwa dłużej niż na pasie — dopuszczamy do 2 minut. Wynik: [start s, czas s, kadencja].
+export function detectCadSurges(cad, tt) {
+  const n = cad.length, vals = cad.filter(v => v != null && v > 30).sort((a, b) => a - b);
+  if (vals.length < 120) return [];
+  const med = vals[vals.length >> 1], thr = med + 2;
+  const out = []; let s0 = -1, last = -1, sum = 0, cnt = 0;
+  const close = () => {
+    if (s0 < 0) return;
+    const dur = tt[last] - tt[s0];
+    if (dur >= 10 && dur <= 120) out.push([Math.round(tt[s0]), Math.round(dur), Math.round(sum / cnt)]);
+    s0 = -1; sum = 0; cnt = 0;
+  };
+  for (let i = 0; i < n; i++) {
+    const c = cad[i];
+    if (c == null || c <= 30) continue;                 // brak odczytu nie przerywa zrywu
+    if (c >= thr) { if (s0 < 0) s0 = i; last = i; sum += c; cnt++; }
     else if (s0 >= 0 && tt[i] - tt[last] > 3) close();
   }
   close();

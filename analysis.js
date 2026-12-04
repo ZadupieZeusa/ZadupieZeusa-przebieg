@@ -1,6 +1,6 @@
 // Przebieg — analizator: strefy, obciążenie, raporty treningów i kondycji, skład ciała.
 // Czyste funkcje bez DOM. Teksty po polsku, liczone wyłącznie z danych użytkownika.
-import { isRun, fmtPace, fmtDur, fmtKm, vdot, BEST_DISTANCES, newRecordsFor, currentForm, weekStart, recordOk, isTreadmill } from './core.js?v=20261122b';
+import { isRun, fmtPace, fmtDur, fmtKm, vdot, BEST_DISTANCES, newRecordsFor, currentForm, weekStart, recordOk, isTreadmill } from './core.js?v=20261204a';
 
 export const DEFAULT_SETTINGS = { lthr: 164, thrPace: 416, restHr: 60, maxHr: 187, height: null };
 const DAY = 864e5;
@@ -188,7 +188,7 @@ export const KIND_TYPE = { easy: 'easy', long: 'long', strides: 'easy', tempo: '
 let planTypes = null;                       // Map runId → typ wg planu (ustawia aplikacja)
 export const setPlanTypes = m => { planTypes = m; };
 export const plannedType = a => planTypes?.get(a.id) || null;
-export const effType = a => plannedType(a) || a._type;
+export const effType = a => (a.isRace ? 'race' : null) || plannedType(a) || a._type;   // ręcznie oznaczone zawody mają pierwszeństwo
 const EASY_TYPES = new Set(['recovery', 'easy', 'long']);
 function similarRuns(a, acts, type) {
   return acts.filter(x => isRun(x) && x.id !== a.id && x.start < a.start && x.start > a.start - 90 * DAY
@@ -530,7 +530,7 @@ export function annotateTypes(acts, s) {
 }
 
 // ══ WERSJA 3 ════════════════════════════════════════════════════════════════
-import { isStrength, haversine, recordProgression, weekStreak } from './core.js?v=20261122b';
+import { isStrength, haversine, recordProgression, weekStreak } from './core.js?v=20261204a';
 
 // ── AUTOMATYCZNY PRÓG ──────────────────────────────────────────────────────
 // Najmocniejsze równe 20 minut biegu (bez rozgrzewki, bez postojów): średnie tętno ≈ próg
