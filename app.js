@@ -1,8 +1,8 @@
 // Przebieg — interfejs, synchronizacja z Dyskiem Google, import, widoki.
-const APP_VER = '20261204b';
-import * as C from './core.js?v=20261204b';
-import * as A from './analysis.js?v=20261204b';
-import * as P from './plan.js?v=20261204b';
+const APP_VER = '20261206b';
+import * as C from './core.js?v=20261206b';
+import * as A from './analysis.js?v=20261206b';
+import * as P from './plan.js?v=20261206b';
 
 // ══ KONFIGURACJA ════════════════════════════════════════════════════════════
 // Ten sam klient OAuth co FotoPlaner (autoryzowany adres: zadupiezeusa.github.io).
@@ -333,7 +333,7 @@ async function sync({ quiet = true } = {}) {
 
 // ══ IMPORT ══════════════════════════════════════════════════════════════════
 let vendor;
-const getVendor = async () => vendor ||= await import('./vendor.js?v=20261204b');
+const getVendor = async () => vendor ||= await import('./vendor.js?v=20261206b');
 async function expandFiles(fileList) {
   const V = await getVendor();
   const out = [];
@@ -1403,7 +1403,7 @@ function todayCardHtml(compact = false) {
     <div class="today-top"><span class="pill ${info.tone}"><i></i>${esc(when)}</span><span class="muted small">Tydzień ${n.week}/${P.planWeeks(db.plan)}${n.light ? ' · lżejszy' : ''}</span></div>
     <h3>${esc(info.title)}</h3>
     <ul class="steps">${info.steps.slice(0, compact ? 2 : 9).map(x => `<li>${esc(x)}</li>`).join('')}</ul>
-    ${isToday || n.status === 'overdue' ? `<div class="today-actions"><button class="btn" data-pa="done">✓ Zrobione bez zegarka</button><button class="btn ghost" data-pa="tomorrow">Jutro</button><button class="btn ghost" data-pa="skip">Pomiń</button></div>` : ''}
+    ${isToday || n.status === 'overdue' ? `<div class="today-actions"><button class="btn" data-pa="done">${P.isStr(n) ? '✓ Zrobione' : '✓ Zrobione bez zegarka'}</button><button class="btn ghost" data-pa="tomorrow">Jutro</button><button class="btn ghost" data-pa="skip">Pomiń</button></div>` : ''}
     ${compact ? `<a class="today-more" data-go="plan">Cały plan ›</a>` : ''}
   </div>`;
 }
@@ -1437,13 +1437,14 @@ function renderPlan() {
   const done = sch.sessions.filter(x => ['done', 'skipped', 'missed'].includes(x.status)).sort((a, b) => (b.at || b.planned) - (a.at || a.planned));
   if (done.length) html += `<div class="sec">Zrobione</div><div class="card">${done.map(x => { const i = P.sessionInfo(x, s, db.plan); return `<div class="pl-row done" ${x.runId ? `data-id="${x.runId}"` : ''}><span class="pl-date">${fmtDateShort(x.at || x.planned)}</span><span class="pl-t">${esc(i.title)}<small>${x.status === 'skipped' ? 'pominięty' : x.status === 'missed' ? 'przepadł — nie nadrobiony na czas' : esc((x.comp ? x.comp.label : 'oznaczony ręcznie') + (x.runId && P.dayStart(x.at) < x.planned ? ` · zrobiony dzień wcześniej (plan: ${P.DAY_SHORT[new Date(x.planned).getDay()]})` : x.runId && P.dayStart(x.at) > x.planned ? ` · nadrobiony (plan: ${P.DAY_SHORT[new Date(x.planned).getDay()]})` : ''))}</small></span><span class="pl-st ${x.status !== 'done' ? 'skip' : x.comp && !x.comp.ok ? 'warn' : 'ok'}">${x.status !== 'done' ? '–' : x.comp?.pct != null ? x.comp.pct : '✓'}</span></div>`; }).join('')}</div>`;
   html += `<div class="sec">Jak działa plan</div><div class="card pad"><p class="muted" style="font-size:13.5px;line-height:1.6">Każdy trening ma swój stały dzień. Jeśli go opuścisz, przesuwa się <b>tylko ten jeden</b> — pokaże się jako <b>zaległy</b> i możesz go nadrobić do dnia przed kolejnym treningiem (np. czwartek → piątek lub sobota). Reszta planu zostaje na swoich dniach. Każdy wgrany bieg zalicza trening z planu i dostaje ocenę wykonania 0–100% (intensywność, czas, struktura, termin) — gdy nie wiadomo, który to trening, aplikacja zapyta; przycisk „Jutro” przekłada tylko bieżący trening.</p>
-    <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn" id="pl-chdays">Zmień dni</button><button class="btn" id="pl-days">Dopasuj plan</button><button class="btn danger" id="pl-del">Zakończ plan</button></div></div>`;
+    <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn" id="pl-chdays">Zmień dni</button><button class="btn" id="pl-extras">⚙ Dostosuj plan</button><button class="btn" id="pl-days">Dopasuj plan</button><button class="btn danger" id="pl-del">Zakończ plan</button></div></div>`;
   el.innerHTML = html;
   bindTodayCard(el);
   bindRaces(el);
   el.querySelectorAll('.pl-row.done[data-id]').forEach(r => r.onclick = () => openDetail(r.dataset.id));
   $('#pl-days').onclick = () => planWizard(null);
   $('#pl-chdays').onclick = changeDaysForm;
+  $('#pl-extras')?.addEventListener('click', extrasForm);
   $('#pl-del').onclick = () => { if (!confirm('Zakończyć plan? Historia treningów zostaje.')) return; db.plan = { ...db.plan, ended: Date.now(), updated: Date.now() }; changed(); renderView(); };
 }
 // ══ PULPIT: DODATKI (próg, tydzień, buty) ═══════════════════════════════════
@@ -1666,6 +1667,37 @@ function planMetaHtml(pl) {
   const p = m.paces;
   return `${m.check ? `<p class="small" style="margin-top:10px;line-height:1.5;color:${m.check.level === 'ok' ? 'var(--accent)' : 'var(--warn)'}">${esc(m.check.text)}</p>` : ''}
     <div class="muted small" style="margin-top:8px;line-height:1.5">Tempa: ${p.easy ? `łatwe ${C.fmtPace(p.easy[0])}–${C.fmtPace(p.easy[1])}` : 'łatwe wg tętna'} · próg ${C.fmtPace(p.thr)} · szybkie ${C.fmtPace(p.int)} /km. Zawsze ważniejsze jest tętno.</div>`;
+}
+function extrasForm() {
+  const pl = db.plan, ex = pl.extras || {};
+  let sd = [...(ex.strDays || [])], em = ex.easyMin || 0, lv = ex.level || 'std', ts = !!ex.tests;
+  const m = modal('<div id="exf"></div>', { sheet: true }), root = m.querySelector('.modal');
+  const draw = () => {
+    root.innerHTML = `<h3>Dostosuj plan</h3>
+      <div class="wiz-q">Trudność</div>
+      <div class="chips"><button class="chip ${lv === 'std' ? 'active' : ''}" data-lv="std">standardowa</button><button class="chip ${lv === 'hard' ? 'active' : ''}" data-lv="hard">wymagająca</button></div>
+      <p class="hint">Wymagająca: dłuższe odcinki na progu, więcej powtórzeń w interwałach i fartleku, 8 przebieżek, co drugi łatwy bieg z mocniejszą końcówką (ostatnie 10 min), co drugi długi bieg z szybszym finiszem (ostatnie 10–20 min w strefie 3). Tygodnie lżejsze zostają lżejsze.</p>
+      <div class="wiz-q">Sprawdziany</div>
+      <div class="chips"><button class="chip ${ts ? 'active' : ''}" data-ts="1">5 km na czas co 4 tygodnie</button><button class="chip ${!ts ? 'active' : ''}" data-ts="0">bez sprawdzianów</button></div>
+      <p class="hint">Sprawdzian wypada w lżejszym tygodniu zamiast akcentu, kiedy nogi są świeże. Nie ma go, gdy w ciągu 10 dni masz zawody. Wynik od razu poprawia prognozę i tempa w planie.</p>
+      <div class="wiz-q">Trening siłowy w domu (hantle, gryf, ciężar ciała) — wybierz dni bez biegania</div>
+      <div class="chips">${[1, 2, 3, 4, 5, 6, 0].map(d => `<button class="chip ${sd.includes(d) ? 'active' : ''}" data-sd="${d}" ${pl.days.includes(d) ? 'disabled style="opacity:.35"' : ''}>${P.DAY_SHORT[d]}</button>`).join('')}</div>
+      <p class="hint">Dwa treningi po ok. 25 min, na zmianę A i B (nogi, klatka, plecy, barki, biceps, triceps, brzuch). Co 2 tygodnie trochę trudniej. W tygodniu przed zawodami i 2 dni po — przerwa. Odhaczasz przyciskiem „Zrobione”, a trening siłowy z zegarka zalicza się sam. W realizacji planu liczy się za pół biegu.</p>
+      <div class="wiz-q">Łatwy bieg i bieg z przebieżkami — co najmniej</div>
+      <div class="chips">${[[0, 'jak w planie'], [35, '35 min'], [40, '40 min'], [45, '45 min'], [50, '50 min']].map(([v, l]) => `<button class="chip ${em === v ? 'active' : ''}" data-em="${v}">${l}</button>`).join('')}</div>
+      <div class="actions"><button class="btn ghost" id="exf-x">Anuluj</button><button class="btn-sm" id="exf-ok">Zapisz</button></div>`;
+    root.querySelectorAll('[data-sd]:not([disabled])').forEach(b => b.onclick = () => { const d = +b.dataset.sd; sd = sd.includes(d) ? sd.filter(x => x !== d) : [...sd, d]; draw(); });
+    root.querySelectorAll('[data-em]').forEach(b => b.onclick = () => { em = +b.dataset.em; draw(); });
+    root.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => { lv = b.dataset.lv; draw(); });
+    root.querySelectorAll('[data-ts]').forEach(b => b.onclick = () => { ts = b.dataset.ts === '1'; draw(); });
+    root.querySelector('#exf-x').onclick = m.close;
+    root.querySelector('#exf-ok').onclick = () => {
+      const same = JSON.stringify([...(ex.strDays || [])].sort()) === JSON.stringify([...sd].sort()) && (ex.easyMin || 0) === em && (ex.level || 'std') === lv && !!ex.tests === ts;
+      db.plan = { ...pl, extras: { strDays: sd.sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)), easyMin: em || null, level: lv, tests: ts, since: same && ex.since ? ex.since : P.dayStart(Date.now()) }, updated: Date.now() };
+      m.close(); changed(); renderView(); toast('✅ Plan zaktualizowany');
+    };
+  };
+  draw();
 }
 function changeDaysForm() {
   const pl = db.plan, n = pl.days.length;

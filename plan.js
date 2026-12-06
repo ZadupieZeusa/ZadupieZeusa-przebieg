@@ -2,8 +2,8 @@
 // Plan to kolejka treningów w ustalonej kolejności. Daty nie są zapisane na sztywno:
 // liczymy je za każdym razem od ostatniego wykonanego treningu, więc opuszczony dzień
 // nigdy nie przepada — trening przechodzi na najbliższy możliwy dzień, a reszta planu za nim.
-import { isRun, fmtDur, fmtPace, fmtKm, vdot as vdotOf, timeForVdot, currentForm, weekStart, kmh } from './core.js?v=20261204b';
-import { zonesFor, zoneTimes, TYPES, intensitySplit, paceAtHr, easyHrMax, countReps, efficiency } from './analysis.js?v=20261204b';
+import { isRun, fmtDur, fmtPace, fmtKm, vdot as vdotOf, timeForVdot, currentForm, weekStart, kmh, isStrength } from './core.js?v=20261206b';
+import { zonesFor, zoneTimes, TYPES, intensitySplit, paceAtHr, easyHrMax, countReps, efficiency } from './analysis.js?v=20261206b';
 
 const DAY = 864e5;
 export const DAY_NAMES = ['niedziela', 'poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'sobota'];
@@ -59,6 +59,14 @@ export function sessionInfo(s, set, plan = null) {
   return info;
 }
 function sessionInfoBase(s, set, plan = null) {
+  if (isStr(s)) {
+    const [sets, reps] = STR_LEVELS[s.level || 0], ex = STR_WORKOUTS[s.variant || 'A'];
+    return { title: `Siła w domu ${s.variant || 'A'} · ${s.min} min`, tone: 'mid', short: `${ex.length} ćwiczeń · ${sets}×${reps}`,
+      steps: ['5 min rozgrzewki: krążenia ramion i bioder, 20 przysiadów bez obciążenia, 10 pompek od blatu.',
+        ...ex.map(([n, m]) => `${n} — ${n === 'Deska' ? `${sets} × 30–45 s` : n.startsWith('Wykroki') ? `${sets} × ${reps} na nogę` : `${sets} × ${reps}`} (${m})`),
+        'Przerwy 60–90 s. Ciężar taki, żeby ostatnie 2 powtórzenia były trudne, ale technicznie czyste.',
+        (s.level || 0) < 3 ? 'Co 2 tygodnie poziom wyżej: więcej powtórzeń albo serii, a gdy jest łatwo — cięższe hantle.' : 'Najwyższy poziom serii — dalej dokładaj ciężaru, gdy 12 powtórzeń wychodzi łatwo.'] };
+  }
   const z = zonesFor(set.lthr);
   const easy = `${z[1].lo}–${z[1].hi}`, thr = `${z[3].lo}–${z[3].hi}`, z5 = `${z[4].lo}+`;
   const P = plan?.meta?.paces;
@@ -78,9 +86,11 @@ function sessionInfoBase(s, set, plan = null) {
       steps: ['15 min rozgrzewki + 3 przebieżki.', `${s.label} równym, mocnym tempem${s.targetPace ? ` — cel ok. ${fmtPace(s.targetPace)}/km` : ''}. Pierwszy km nie szybciej niż średnio.`, 'Po biegu 2–3 dni luźno.'] };
     case 'easy': return { title: `Łatwy bieg ${s.min} min`, tone: 'easy', short: `${s.min} min spokojnie`,
       steps: [`${s.min} min spokojnie, tętno ${easy} bpm (strefa 2)${ep}.`, 'Jeśli tętno ucieka wyżej — zwolnij albo przejdź 1–2 min marszem. To normalne.'] };
-    case 'long': return { title: `Długi bieg ${s.min} min`, tone: 'easy', short: `${s.min} min spokojnie`,
+    case 'long': if (s.finish) return { title: `Długi bieg ${s.min} min z mocniejszą końcówką`, tone: 'mid', short: `${s.min} min, ostatnie ${s.finish} mocniej`,
+      steps: [`${s.min - s.finish} min spokojnie, tętno ${easy} bpm${ep}.`, `Ostatnie ${s.finish} min wyraźnie szybciej — strefa 3 (${z[2].lo}–${z[2].hi} bpm), równo, bez sprintu.`, 'Uczy biec mocniej na zmęczonych nogach. Woda przed biegiem, przy 60+ min łyk w połowie.'] };
+      return { title: `Długi bieg ${s.min} min`, tone: 'easy', short: `${s.min} min spokojnie`,
       steps: [`${s.min} min w równym, spokojnym tempie, tętno ${easy} bpm${ep}.`, 'Zacznij wolniej, niż masz ochotę. Ten trening najmocniej buduje wytrzymałość i spala tłuszcz.', 'Woda przed biegiem; przy 60+ min weź łyk w połowie.'] };
-    case 'strides': return { title: `Bieg z przebieżkami ${s.min} min`, tone: 'mid', short: `${s.min} min + ${s.reps}×20 s`,
+    case 'strides': return { title: `Bieg z przebieżkami ${s.min} min`, tone: 'mid', short: `${s.min} min + ${s.reps}×20–30 s`,
       steps: [`${s.min - 5} min spokojnie, tętno ${easy} bpm.`, `Potem ${s.reps} × 20 s szybciej (luźno, nie sprint), między nimi 1 min marszu lub truchtu.`, 'Przebieżki uczą nogi szybszego kroku bez zmęczenia.'] };
     case 'quality': return { title: s.reps === 1 ? `Bieg progowy ${s.work} min` : `Interwały progowe ${s.reps} × ${s.work} min`, tone: 'hard', short: s.reps === 1 ? `${s.work} min na progu` : `${s.reps}×${s.work} min na progu`,
       steps: ['10 min rozgrzewki w strefie 2.', s.reps === 1 ? `${s.work} min ciągle w strefie progu: ${thr} bpm${tp}.` : `${s.reps} × ${s.work} min w strefie progu: ${thr} bpm${tp}, między nimi ${s.rest} min truchtu.`, '10 min schłodzenia spokojnie.', 'Tempo „komfortowo ciężkie” — mówisz pojedyncze słowa, ale nie walczysz o oddech.'] };
@@ -260,21 +270,67 @@ function applyRaces(list, plan) {
   }
   return list.sort((a, b) => a.planned - b.planned);
 }
+// ── DODATKI DO PLANU ── minimalna długość łatwego biegu i trening siłowy w domu (plan.extras = { easyMin, strDays })
+export const STR_WORKOUTS = {
+  A: [['Przysiad z hantlą przy klatce (goblet)', 'nogi'], ['Wyciskanie hantli leżąc na podłodze', 'klatka, triceps'], ['Wiosłowanie hantlą w opadzie (jednorącz)', 'plecy, biceps'], ['Wykroki w miejscu z hantlami', 'nogi, pośladki'], ['Wyciskanie hantli nad głowę stojąc', 'barki'], ['Deska', 'brzuch']],
+  B: [['Martwy ciąg rumuński z gryfem', 'tył ud, plecy'], ['Pompki', 'klatka, triceps'], ['Wiosłowanie gryfem w opadzie', 'plecy'], ['Uginanie ramion z hantlami', 'biceps'], ['Wyciskanie francuskie hantlą stojąc', 'triceps'], ['Mostek biodrowy', 'pośladki']],
+};
+export const STR_LEVELS = [[3, 10], [3, 12], [4, 10], [4, 12]];   // serie × powtórzenia; co 2 tygodnie poziom wyżej
+function applyExtras(list, plan) {
+  const ex = plan.extras || {}, since = ex.since || 0;   // zmiany działają od dnia ich włączenia — przeszłość zostaje bez zmian
+  const fut = s => s.planned >= since && !s.raceAdj && !s.raceId;
+  const QK = new Set(['strides', 'tempo', 'fartlek', 'quality', 'intervals', 'progression']);
+  const qMin = q => (q.kind === 'tempo' ? q.work : q.reps * q.work + Math.max(0, q.reps - 1) * (q.rest || 0)) + (q.kind === 'intervals' ? 25 : 20);
+  const raceDays0 = RACES.map(r => dayStart(r.date));
+  // sprawdzian 5 km co 4 tygodnie — w lżejszym tygodniu (świeże nogi), zamiast akcentu; nie gdy w pobliżu są zawody
+  if (ex.tests) {
+    const vd = plan.meta?.vdNow || null, tp = vd ? timeForVdot(vd, 5000) / 5 : null;
+    for (const s of list) if (fut(s) && s.week % 4 === 0 && QK.has(s.kind) && !raceDays0.some(R => Math.abs(R - s.planned) <= 10 * DAY))
+      Object.assign(s, { kind: 'race', dist: 5000, label: '5 km', test: true, min: 50, targetPace: tp, reps: undefined, work: undefined });
+  }
+  // tryb wymagający: mocniejsze akcenty, co drugi łatwy bieg z mocniejszą końcówką, co drugi długi z szybszym finiszem
+  if (ex.level === 'hard') for (const s of list) {
+    if (!fut(s) || s.test) continue;
+    if (s.kind === 'tempo') { s.work = Math.min(35, (s.work || 15) + 5); s.min = qMin(s); }
+    else if (s.kind === 'fartlek') { s.reps = Math.min(10, (s.reps || 5) + 2); s.min = qMin(s); }
+    else if (s.kind === 'quality' || s.kind === 'intervals') { s.reps = (s.reps || 3) + 1; s.min = qMin(s); }
+    else if (s.kind === 'strides') s.reps = Math.max(s.reps || 6, 8);
+    else if (s.kind === 'easy' && !s.light && s.week % 2 === 1) Object.assign(s, { kind: 'progression', min: Math.max(s.min || 30, ex.easyMin || 35), work: 10 });
+    else if (s.kind === 'long' && !s.light && s.week % 2 === 0) s.finish = Math.min(20, Math.max(10, Math.round((s.min || 60) / 6 / 5) * 5));
+  }
+  if (ex.easyMin) for (const s of list) if (fut(s) && ['easy', 'strides', 'progression'].includes(s.kind) && (s.min || 0) < ex.easyMin) s.min = ex.easyMin;
+  const sd = ex.strDays || [];
+  if (!sd.length || !list.length) return list;
+  const mon = mondayOf(plan.start), startDay = dayStart(plan.start);
+  const runDays = new Set(list.map(s => s.planned));
+  const weeks = Math.max(...list.map(s => s.week));
+  const raceDays = RACES.map(r => dayStart(r.date));
+  for (let w = 1; w <= weeks; w++) sd.forEach((d, i) => {
+    const D = addDays(mon, (w - 1) * 7 + offsetOf(d));
+    if (D < startDay || D < since || runDays.has(D)) return;
+    if (raceDays.some(R => D >= addDays(R, -6) && D <= addDays(R, 2))) return;   // tydzień przed zawodami i 2 dni po — bez siły
+    list.push({ id: `s-${w}-${d}`, week: w, planned: D, kind: 'strength', variant: i % 2 ? 'B' : 'A', level: Math.min(3, Math.floor((D - Math.max(since, startDay)) / (14 * DAY))), min: 25 });   // poziom rośnie co 2 tygodnie od włączenia
+  });
+  return list.sort((a, b) => a.planned - b.planned);
+}
+export const isStr = s => s.kind === 'strength';
 export function planSchedule(plan, acts, set, now = Date.now()) {
-  const list = applyRaces(datedSessions(plan), plan);
+  const list = applyExtras(applyRaces(datedSessions(plan), plan), plan);
   const marks = plan.marks || {}, moves = plan.moves || {};
   const today = dayStart(now);
-  list.forEach((s, i) => {
+  // termin nadrobienia: do dnia przed kolejnym treningiem TEGO SAMEGO rodzaju (bieg — następny bieg, siła — następna siła)
+  for (const grp of [list.filter(s => !isStr(s)), list.filter(isStr)]) grp.forEach((s, i) => {
     s.date = moves[s.id] != null ? dayStart(moves[s.id]) : s.planned;
-    const nextPlanned = i + 1 < list.length ? list[i + 1].planned : addDays(s.planned, 4);
-    s.deadline = Math.max(s.date, addDays(nextPlanned, -1));   // do kiedy można nadrobić
+    const nextPlanned = i + 1 < grp.length ? grp[i + 1].planned : addDays(s.planned, 4);
+    s.deadline = Math.max(s.date, addDays(nextPlanned, -1));
+    if (isStr(s)) s.deadline = Math.min(s.deadline, Math.max(s.date, addDays(s.date, 2)));   // siłę nadrabiasz najwyżej 2 dni
     s.moved = s.date !== s.planned;
   });
   for (const s of list) {
     const m = marks[s.id];
     if (!m) continue;
     s.status = m.s === 'skip' ? 'skipped' : m.s === 'missed' ? 'missed' : 'done'; s.at = m.ts; s.manual = !m.runId;
-    if (m.runId) { s.runId = m.runId; const r = acts.find(a => a.id === m.runId); if (r) s.comp = compliance(s, r, set); }
+    if (m.runId) { s.runId = m.runId; const r = acts.find(a => a.id === m.runId); if (r && !isStr(s)) s.comp = compliance(s, r, set); }
   }
   // dopasowanie biegów: bieg z dnia D zalicza trening zaplanowany na D (albo dzień później),
   // a jeśli takiego nie ma — najstarszy zaległy, którego termin nadrobienia jeszcze trwa
@@ -284,10 +340,16 @@ export function planSchedule(plan, acts, set, now = Date.now()) {
   const runs = acts.filter(a => isRun(a) && a.start >= startDay && !usedRuns.has(a.id)).sort((a, b) => a.start - b.start);
   for (const r of runs) {
     const D = dayStart(r.start);
-    const cands = list.filter(s => !s.status && addDays(s.date, -1) <= D && D <= s.deadline);
+    const cands = list.filter(s => !s.status && !isStr(s) && addDays(s.date, -1) <= D && D <= s.deadline);
     if (!cands.length) continue;
     const pick = cands.find(s => s.date === D) || cands.sort((a, b) => a.date - b.date)[0];
     pick.status = 'done'; pick.at = r.start; pick.runId = r.id; pick.comp = compliance(pick, r, set);
+  }
+  // trening siłowy z zegarka (plik FIT) zalicza siłę z planu tak samo — w dniu albo w terminie nadrobienia
+  for (const a of acts.filter(x => isStrength(x) && x.start >= startDay && !usedRuns.has(x.id)).sort((x, y) => x.start - y.start)) {
+    const D = dayStart(a.start);
+    const c = list.filter(s => !s.status && isStr(s) && addDays(s.date, -1) <= D && D <= s.deadline).sort((x, y) => Math.abs(x.date - D) - Math.abs(y.date - D))[0];
+    if (c) { c.status = 'done'; c.at = a.start; c.runId = a.id; }
   }
   for (const s of list) {
     if (s.status) continue;
@@ -504,7 +566,7 @@ export function linkStatus(plan, acts, set, run, now = Date.now()) {
 // treningi, do których można przypisać bieg: niezrobione z ±7 dni (plus obecny), najbliższe dacie biegu
 export function linkCandidates(sch, run) {
   const D = dayStart(run.start);
-  return sch.sessions.filter(x => (x.runId === run.id || x.status !== 'done' && x.status !== 'skipped') && Math.abs(x.date - D) <= 7 * DAY)
+  return sch.sessions.filter(x => !isStr(x) && (x.runId === run.id || x.status !== 'done' && x.status !== 'skipped') && Math.abs(x.date - D) <= 7 * DAY)
     .sort((a, b) => Math.abs(a.date - D) - Math.abs(b.date - D) || a.date - b.date).slice(0, 5);
 }
 // zapisuje decyzję: sessionId albo 'off' (poza planem)
@@ -521,9 +583,11 @@ export function linkRun(plan, runId, target, runStart) {
 export function planProgress(plan, acts, set, now = Date.now()) {
   const sch = planSchedule(plan, acts, set, now);
   const closed = sch.sessions.filter(x => ['done', 'missed', 'skipped'].includes(x.status));
-  const scores = closed.map(x => x.status === 'done' ? 60 + 0.4 * (x.comp?.pct ?? 100) : 0);   // zrobiony = min. 60%
-  const exec = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
-  const doneScores = closed.filter(x => x.status === 'done' && x.comp?.pct != null).map(x => x.comp.pct);
+  // zrobiony = min. 60%; trening siłowy liczy się z wagą 0,5 (opuszczony mniej boli niż bieg)
+  const wOf = x => isStr(x) ? 0.5 : 1, scores = closed.map(x => (x.status === 'done' ? 60 + 0.4 * (x.comp?.pct ?? 100) : 0) * wOf(x));
+  const W = closed.reduce((a, x) => a + wOf(x), 0);
+  const exec = W ? Math.round(scores.reduce((a, b) => a + b, 0) / W) : null;
+  const doneScores = closed.filter(x => x.status === 'done' && !isStr(x) && x.comp?.pct != null).map(x => x.comp.pct);
   const quality = doneScores.length ? Math.round(doneScores.reduce((a, b) => a + b, 0) / doneScores.length) : null;
   const missed = closed.filter(x => x.status !== 'done').length;
   const start = dayStart(plan.start), weeksIn = Math.max(0, (now - start) / (7 * DAY));
