@@ -1,8 +1,8 @@
 // Przebieg — interfejs, synchronizacja z Dyskiem Google, import, widoki.
-const APP_VER = '20261206b';
-import * as C from './core.js?v=20261206b';
-import * as A from './analysis.js?v=20261206b';
-import * as P from './plan.js?v=20261206b';
+const APP_VER = '20261217a';
+import * as C from './core.js?v=20261217a';
+import * as A from './analysis.js?v=20261217a';
+import * as P from './plan.js?v=20261217a';
 
 // ══ KONFIGURACJA ════════════════════════════════════════════════════════════
 // Ten sam klient OAuth co FotoPlaner (autoryzowany adres: zadupiezeusa.github.io).
@@ -54,10 +54,14 @@ const VIEWS = [
 let db = emptyDb();
 let view = 'home', listFilter = 'run', listMode = 'run', progressTab = 'condition', bodyMetric = 'weight', techMetric = 'cadence', openRoute = null;
 let pendingFiles = null;
-function emptyDb() { return { version: 2, activities: [], deleted: [], body: [], bodyDeleted: [], races: [], racesDeleted: [], settings: { ...A.DEFAULT_SETTINGS, updated: 0 }, plan: null, savedAt: 0 }; }
+function emptyDb() { return { version: 2, activities: [], deleted: [], deletedAt: {}, body: [], bodyDeleted: [], races: [], racesDeleted: [], settings: { ...A.DEFAULT_SETTINGS, updated: 0 }, plan: null, savedAt: 0 }; }
+// Usunięte treningi: { id: kiedy usunięto }. Trening wgrany ponownie po usunięciu jest nowszy od usunięcia, więc wraca.
+// Stary format (sama lista id) dostaje datę zapisu bazy — usunięcie musiało nastąpić przed nią.
 function normalizeDb(d) {
   const e = emptyDb();
-  return { ...e, ...d, body: d.body || [], bodyDeleted: d.bodyDeleted || [], races: d.races || [], racesDeleted: d.racesDeleted || [], settings: { ...A.DEFAULT_SETTINGS, ...(d.settings || {}) } };
+  const deletedAt = { ...(d.deletedAt || {}) };
+  for (const id of d.deleted || []) if (deletedAt[id] == null) deletedAt[id] = d.savedAt || 1;
+  return { ...e, ...d, deleted: [], deletedAt, body: d.body || [], bodyDeleted: d.bodyDeleted || [], races: d.races || [], racesDeleted: d.racesDeleted || [], settings: { ...A.DEFAULT_SETTINGS, ...(d.settings || {}) } };
 }
 const acts = () => db.activities;
 const S = () => db.settings;
@@ -279,7 +283,7 @@ async function trashFile(fileId) {
 function mergeList(a = [], b = [], deleted) {
   const m = new Map();
   for (const x of [...a, ...b]) {
-    if (deleted.has(x.id)) continue;
+    if (deleted instanceof Map ? (deleted.has(x.id) && deleted.get(x.id) >= (x.updated || 0)) : deleted.has(x.id)) continue;   // Map: usunięcie z datą — wygrywa tylko nad starszą wersją
     const cur = m.get(x.id);
     if (!cur || (x.updated || 0) > (cur.updated || 0)) m.set(x.id, x);
   }
@@ -287,15 +291,17 @@ function mergeList(a = [], b = [], deleted) {
 }
 function mergeDb(a, b) {
   a = normalizeDb(a); b = normalizeDb(b);
-  const deleted = new Set([...a.deleted, ...b.deleted]);
+  const deleted = new Map();
+  for (const [id, t] of [...Object.entries(a.deletedAt), ...Object.entries(b.deletedAt)]) deleted.set(id, Math.max(deleted.get(id) || 0, t));
   const bDel = new Set([...a.bodyDeleted, ...b.bodyDeleted]);
   const rDel = new Set([...a.racesDeleted, ...b.racesDeleted]);
   return {
     races: mergeList(a.races, b.races, rDel).sort((x, y) => x.date - y.date),
     racesDeleted: [...rDel],
     version: 2,
-    activities: mergeList(a.activities, b.activities, deleted).sort((x, y) => y.start - x.start),
-    deleted: [...deleted],
+    activities: (() => { const L = mergeList(a.activities, b.activities, deleted); for (const x of L) deleted.delete(x.id); return L.sort((x, y) => y.start - x.start); })(),
+    deleted: [],
+    deletedAt: Object.fromEntries(deleted),
     body: mergeList(a.body, b.body, bDel).sort((x, y) => x.ts - y.ts),
     bodyDeleted: [...bDel],
     settings: (b.settings.updated || 0) > (a.settings.updated || 0) ? b.settings : a.settings,
@@ -303,7 +309,7 @@ function mergeDb(a, b) {
     savedAt: Math.max(a.savedAt || 0, b.savedAt || 0),
   };
 }
-const sig = d => { d = normalizeDb(d); return JSON.stringify([d.activities.map(a => a.id + ':' + (a.updated || 0)).sort(), [...d.deleted].sort(), d.body.map(x => x.id + ':' + (x.updated || 0)).sort(), [...d.bodyDeleted].sort(), d.races.map(x => x.id + ':' + (x.updated || 0)).sort(), [...d.racesDeleted].sort(), d.settings.updated || 0, d.plan?.updated || 0]); };
+const sig = d => { d = normalizeDb(d); return JSON.stringify([d.activities.map(a => a.id + ':' + (a.updated || 0)).sort(), Object.keys(d.deletedAt).sort(), d.body.map(x => x.id + ':' + (x.updated || 0)).sort(), [...d.bodyDeleted].sort(), d.races.map(x => x.id + ':' + (x.updated || 0)).sort(), [...d.racesDeleted].sort(), d.settings.updated || 0, d.plan?.updated || 0]); };
 let syncing = null;
 async function sync({ quiet = true } = {}) {
   if (syncing) return syncing;
@@ -333,7 +339,7 @@ async function sync({ quiet = true } = {}) {
 
 // ══ IMPORT ══════════════════════════════════════════════════════════════════
 let vendor;
-const getVendor = async () => vendor ||= await import('./vendor.js?v=20261206b');
+const getVendor = async () => vendor ||= await import('./vendor.js?v=20261217a');
 async function expandFiles(fileList) {
   const V = await getVendor();
   const out = [];
@@ -371,7 +377,6 @@ async function importFiles(fileList) {
   const V = await getVendor();
   const added = [], dup = [], bad = [];
   let bodyAdded = 0;
-  const deleted = new Set(db.deleted);
   for (let i = 0; i < fits.length; i++) {
     const it = fits[i];
     setMsg(`${i + 1} / ${fits.length}: ${it.name}`, i / Math.max(1, fits.length));
@@ -381,7 +386,7 @@ async function importFiles(fileList) {
       catch (err) { const b = C.parseFitBody(it.buf, V); if (b.length) { bodyAdded += addBodyEntries(b); continue; } throw err; }
       const { summary, streams } = C.buildActivity(parsed);
       if (byId(summary.id)) { dup.push(it.name); continue; }
-      if (deleted.has(summary.id)) db.deleted = db.deleted.filter(x => x !== summary.id);
+      if (db.deletedAt[summary.id] != null) { const { [summary.id]: _, ...rest } = db.deletedAt; db.deletedAt = rest; }   // ponowny import po usunięciu
       const d = new Date(summary.start), pad = n => String(n).padStart(2, '0');
       const rawName = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}_${summary.sport}.fit`;
       summary.fileId = await uploadRaw(rawName, it.buf, summary.id);
@@ -1059,7 +1064,7 @@ async function renameActivity(a) {
 async function deleteActivity(a) {
   if (!confirm(`Usunąć trening z ${fmtDate(a.start)}?\n\nOryginalny plik FIT trafi do kosza na Dysku Google (można go stamtąd odzyskać).`)) return;
   db.activities = db.activities.filter(x => x.id !== a.id);
-  db.deleted = [...new Set([...db.deleted, a.id])];
+  db.deletedAt = { ...db.deletedAt, [a.id]: Date.now() };
   await idb.del('streams', a.id);
   closeDetail(); changed(); flushSync(); renderAll();
   if (a.fileId && token) trashFile(a.fileId);
